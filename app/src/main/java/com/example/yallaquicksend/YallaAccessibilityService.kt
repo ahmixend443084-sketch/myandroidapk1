@@ -1,4 +1,3 @@
-
 package com.example.yallaquicksend
 
 import android.accessibilityservice.AccessibilityService
@@ -9,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.atomic.AtomicBoolean
 
 class YallaAccessibilityService : AccessibilityService() {
 
@@ -22,23 +22,29 @@ class YallaAccessibilityService : AccessibilityService() {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
     }
 
+    // Ek waqt mein sirf ek send gesture.
+    private val gestureInProgress = AtomicBoolean(false)
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Accessibility events are received while service is enabled.
+        // Unnecessary event processing nahi karte.
     }
 
     override fun onInterrupt() {
-        // No continuous operation to interrupt.
+        // Koi continuous task nahi chal raha.
     }
 
     override fun onDestroy() {
+        gestureInProgress.set(false)
+
         if (instance === this) {
             instance = null
         }
+
         super.onDestroy()
     }
 
@@ -49,16 +55,28 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Tap the saved Send-button screen position.
+     * Saved Send position par fast, controlled tap.
      */
     fun tapSavedSendPosition(): Boolean {
-        if (!hasSavedSendPosition()) return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return false
+        }
+
+        if (!hasSavedSendPosition()) {
+            return false
+        }
+
+        if (!gestureInProgress.compareAndSet(false, true)) {
+            return false
+        }
 
         val x = prefs.getInt("sendPositionX", -1)
         val y = prefs.getInt("sendPositionY", -1)
 
-        if (x < 0 || y < 0) return false
+        if (x < 0 || y < 0) {
+            gestureInProgress.set(false)
+            return false
+        }
 
         val path = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
@@ -70,26 +88,51 @@ class YallaAccessibilityService : AccessibilityService() {
                 GestureDescription.StrokeDescription(
                     path,
                     0L,
-                    100L
+                    60L
                 )
             )
             .build()
 
         return try {
-            dispatchGesture(gesture, null, null)
+            val accepted = dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(
+                        gestureDescription: GestureDescription
+                    ) {
+                        gestureInProgress.set(false)
+                    }
+
+                    override fun onCancelled(
+                        gestureDescription: GestureDescription
+                    ) {
+                        gestureInProgress.set(false)
+                    }
+                },
+                null
+            )
+
+            if (!accepted) {
+                gestureInProgress.set(false)
+            }
+
+            accepted
         } catch (_: Exception) {
+            gestureInProgress.set(false)
             false
         }
     }
 
     /**
-     * Find and click a visible Send button when available.
+     * Visible Send button ko accessibility se click karna.
      */
     fun clickVisibleSend(): Boolean {
         val root = rootInActiveWindow ?: return false
 
         return try {
             findAndClickSend(root)
+        } catch (_: Exception) {
+            false
         } finally {
             root.recycle()
         }
@@ -102,9 +145,9 @@ class YallaAccessibilityService : AccessibilityService() {
 
         val description = buildString {
             append(node.text?.toString().orEmpty())
-            append(" ")
+            append(' ')
             append(node.contentDescription?.toString().orEmpty())
-            append(" ")
+            append(' ')
             append(node.viewIdResourceName.orEmpty())
         }.trim().lowercase()
 
@@ -125,6 +168,7 @@ class YallaAccessibilityService : AccessibilityService() {
             }
 
             val parent = node.parent
+
             if (parent != null) {
                 val clicked = try {
                     parent.isVisibleToUser &&
@@ -157,13 +201,14 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Insert text into the focused editable field.
+     * Focused input mein text insert karna.
      */
     fun insertText(value: String): Boolean {
         val root = rootInActiveWindow ?: return false
 
         return try {
-            val node = findFocusedEditable(root) ?: return false
+            val node = findFocusedEditable(root)
+                ?: return false
 
             try {
                 val arguments = Bundle().apply {
@@ -181,29 +226,39 @@ class YallaAccessibilityService : AccessibilityService() {
             } finally {
                 node.recycle()
             }
+        } catch (_: Exception) {
+            false
         } finally {
             root.recycle()
         }
     }
 
     /**
-     * Delete the last character from the focused editable field.
+     * Focused input ka aakhri Unicode character delete karna.
      */
     fun deleteCharacter(): Boolean {
         val root = rootInActiveWindow ?: return false
 
         return try {
-            val node = findFocusedEditable(root) ?: return false
+            val node = findFocusedEditable(root)
+                ?: return false
 
             try {
-                val currentText = node.text?.toString() ?: return false
+                val currentText = node.text?.toString()
+                    ?: return false
+
                 if (currentText.isEmpty()) return false
+
+                val end = currentText.offsetByCodePoints(
+                    currentText.length,
+                    -1
+                )
 
                 val arguments = Bundle().apply {
                     putCharSequence(
                         AccessibilityNodeInfo
                             .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        currentText.dropLast(1)
+                        currentText.substring(0, end)
                     )
                 }
 
@@ -214,6 +269,8 @@ class YallaAccessibilityService : AccessibilityService() {
             } finally {
                 node.recycle()
             }
+        } catch (_: Exception) {
+            false
         } finally {
             root.recycle()
         }
@@ -222,7 +279,10 @@ class YallaAccessibilityService : AccessibilityService() {
     private fun findFocusedEditable(
         node: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
-        if (node.isEditable && node.isFocused) {
+        if (
+            node.isEditable &&
+            (node.isFocused || node.isAccessibilityFocused)
+        ) {
             return AccessibilityNodeInfo.obtain(node)
         }
 
