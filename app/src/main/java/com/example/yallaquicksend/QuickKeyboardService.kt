@@ -16,6 +16,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
+import java.util.ArrayDeque
 
 class QuickKeyboardService : InputMethodService() {
 
@@ -35,10 +36,12 @@ class QuickKeyboardService : InputMethodService() {
     private lateinit var keyboardRoot: LinearLayout
     private var keyboardRows: LinearLayout? = null
 
+    // Hidden typing state
     private var autoDropCount = 0
-    private var pendingAutoSends = 0
     private var autoSendInProgress = false
 
+    private val hiddenBuffer = StringBuilder()
+    private val pendingMessages = ArrayDeque<String>()
     private val maxPendingAutoSends = 20
 
     private val prefs: SharedPreferences by lazy {
@@ -95,8 +98,9 @@ class QuickKeyboardService : InputMethodService() {
         keyboardSize = prefs.getInt("keyboardSize", 100)
             .coerceIn(50, 200)
 
+        // -10 supported as FASTEST mode.
         delayMs = prefs.getInt("delay", 50)
-            .coerceIn(0, 5000)
+            .coerceIn(-10, 5000)
 
         alphabetCount = prefs.getInt(
             "alphabetCount",
@@ -141,9 +145,12 @@ class QuickKeyboardService : InputMethodService() {
 
     private fun stopPendingActions() {
         handler.removeCallbacksAndMessages(null)
+
         autoDropCount = 0
-        pendingAutoSends = 0
         autoSendInProgress = false
+
+        hiddenBuffer.clear()
+        pendingMessages.clear()
     }
 
     private fun buildKeyboard(): View {
@@ -197,7 +204,6 @@ class QuickKeyboardService : InputMethodService() {
         keyboardRoot.requestLayout()
     }
 
-    // NUM mode mein ABC toolbar jitni height reserve karein.
     private fun addReservedToolbarSpace(parent: LinearLayout) {
         parent.addView(
             View(this),
@@ -352,11 +358,7 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             left,
-            LinearLayout.LayoutParams(
-                0,
-                dp(totalHeight),
-                0.85f
-            )
+            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
         )
 
         val grid = LinearLayout(this).apply {
@@ -377,11 +379,7 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             grid,
-            LinearLayout.LayoutParams(
-                0,
-                dp(totalHeight),
-                3f
-            )
+            LinearLayout.LayoutParams(0, dp(totalHeight), 3f)
         )
 
         val actions = LinearLayout(this).apply {
@@ -426,11 +424,7 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             actions,
-            LinearLayout.LayoutParams(
-                0,
-                dp(totalHeight),
-                0.85f
-            )
+            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
         )
 
         rows.addView(
@@ -591,35 +585,47 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
+    // Auto Drop ON: collect text in memory instead of inserting
+    // every character into the target app immediately.
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
-        val connection = currentInputConnection ?: return
-        connection.commitText(value, 1)
-
         loadSettings()
 
+        val connection = currentInputConnection ?: return
+
         if (!autoDrop) {
-            autoDropCount = 0
+            connection.commitText(value, 1)
             return
         }
 
-        val countable = value.count { !it.isWhitespace() }
-        if (countable == 0) return
+        hiddenBuffer.append(value)
 
-        autoDropCount += countable
+        autoDropCount += value.count { !it.isWhitespace() }
 
-        while (autoDropCount >= alphabetCount) {
-            autoDropCount -= alphabetCount
-            queueAutomaticSend()
+        val threshold = alphabetCount.coerceIn(1, 10)
+
+        if (autoDropCount >= threshold) {
+            val completedMessage = hiddenBuffer.toString()
+
+            hiddenBuffer.clear()
+            autoDropCount = 0
+
+            if (completedMessage.isNotEmpty()) {
+                queueAutomaticSend(completedMessage)
+            }
         }
     }
 
-    private fun queueAutomaticSend() {
-        if (stopped || !autoDrop) return
-        if (pendingAutoSends >= maxPendingAutoSends) return
+    private fun queueAutomaticSend(message: String) {
+        if (stopped || !autoDrop || message.isEmpty()) return
 
-        pendingAutoSends++
+        if (pendingMessages.size >= maxPendingAutoSends) {
+            showToast("FLASH: Send queue full")
+            return
+        }
+
+        pendingMessages.addLast(message)
         processAutoSendQueue()
     }
 
@@ -628,59 +634,81 @@ class QuickKeyboardService : InputMethodService() {
             stopped ||
             !autoDrop ||
             autoSendInProgress ||
-            pendingAutoSends <= 0
+            pendingMessages.isEmpty()
         ) return
 
         loadSettings()
 
-        if (!autoDrop) {
-            stopPendingActions()
-            return
-        }
+        if (!autoDrop) return
 
+        val connection = currentInputConnection ?: return
+        val message = pendingMessages.peekFirst() ?: return
+
+        // Remove only after a connection is available.
+        pendingMessages.removeFirst()
         autoSendInProgress = true
 
-        val waitMs = if (speedBased) {
-            delayMs.coerceAtLeast(15)
-        } else {
-            delayMs.coerceAtLeast(50)
-        }
+        // Text becomes visible in the target field at this point.
+        connection.commitText(message, 1)
+
+        // Negative delay means FASTEST available mode, not
+        // execution faster than Android permits.
+        val waitMs = delayMs.coerceAtLeast(0).toLong()
 
         handler.postDelayed({
-            if (stopped || !autoDrop) {
-                stopPendingActions()
-                return@postDelayed
-            }
-
             try {
-                sendAutomaticAction()
+                if (!stopped && autoDrop) {
+                    sendAutomaticAction()
+                }
             } finally {
-                pendingAutoSends =
-                    (pendingAutoSends - 1).coerceAtLeast(0)
-
                 autoSendInProgress = false
 
                 if (!stopped && autoDrop) {
                     processAutoSendQueue()
-                } else {
-                    stopPendingActions()
                 }
             }
-        }, waitMs.toLong())
+        }, waitMs)
     }
 
     private fun deleteCharacter() {
         if (stopped) return
 
+        loadSettings()
+
+        if (autoDrop && hiddenBuffer.isNotEmpty()) {
+            val lastIndex = hiddenBuffer.offsetByCodePoints(
+                hiddenBuffer.length,
+                -1
+            )
+
+            val removed = hiddenBuffer.substring(lastIndex)
+
+            hiddenBuffer.delete(lastIndex, hiddenBuffer.length)
+
+            if (removed.any { !it.isWhitespace() }) {
+                autoDropCount =
+                    (autoDropCount - 1).coerceAtLeast(0)
+            }
+
+            return
+        }
+
         val connection = currentInputConnection ?: return
+
         val deleted = connection.deleteSurroundingText(1, 0)
 
         if (!deleted) {
             connection.sendKeyEvent(
-                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+                KeyEvent(
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_DEL
+                )
             )
             connection.sendKeyEvent(
-                KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)
+                KeyEvent(
+                    KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_DEL
+                )
             )
         }
     }
@@ -689,6 +717,28 @@ class QuickKeyboardService : InputMethodService() {
         if (stopped) return
 
         loadSettings()
+
+        if (autoDrop && hiddenBuffer.isNotEmpty()) {
+            val connection = currentInputConnection ?: return
+            val remainingText = hiddenBuffer.toString()
+
+            hiddenBuffer.clear()
+            autoDropCount = 0
+
+            connection.commitText(remainingText, 1)
+
+            handler.post {
+                if (!stopped) {
+                    if (enterSend) {
+                        sendManualAction()
+                    } else {
+                        sendEnterKey()
+                    }
+                }
+            }
+
+            return
+        }
 
         if (enterSend) {
             sendManualAction()
@@ -701,10 +751,16 @@ class QuickKeyboardService : InputMethodService() {
         val connection = currentInputConnection ?: return
 
         connection.sendKeyEvent(
-            KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            KeyEvent(
+                KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER
+            )
         )
         connection.sendKeyEvent(
-            KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
+            KeyEvent(
+                KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER
+            )
         )
     }
 
@@ -733,13 +789,24 @@ class QuickKeyboardService : InputMethodService() {
     private fun sendAutomaticAction() {
         if (stopped || !autoDrop) return
 
-        val service = YallaAccessibilityService.instance ?: return
+        val service = YallaAccessibilityService.instance
 
-        if (service.hasSavedSendPosition()) {
+        if (service == null) {
+            showToast("FLASH: Accessibility Service ON karo")
+            return
+        }
+
+        val sent = if (service.hasSavedSendPosition()) {
             service.tapSavedSendPosition() ||
                 service.clickVisibleSend()
         } else {
             service.clickVisibleSend()
+        }
+
+        if (!sent) {
+            showToast(
+                "Auto Send fail: Yalla screen aur saved position check karo"
+            )
         }
     }
 
@@ -771,6 +838,8 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return (
+            value * resources.displayMetrics.density
+        ).toInt()
     }
 }
