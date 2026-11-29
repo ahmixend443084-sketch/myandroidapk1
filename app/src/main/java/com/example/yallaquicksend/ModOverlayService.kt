@@ -238,7 +238,6 @@ class ModOverlayService : Service() {
         }
     }
 
-    // Auto Drop count: 1–10. Shared with keyboard.
     private fun getAutoDropCount(): Int {
         return prefs.getInt(
             "alphabetCount",
@@ -319,6 +318,9 @@ class ModOverlayService : Service() {
         )
 
         content.addView(countRow)
+
+        // NEW: Host Voice Typing ON/OFF
+        addToggle(content, "🎙 Host Voice Typing", "hostVoiceTyping", false)
 
         val keyboardSize = prefs.getInt("keyboardSize", 100)
             .coerceIn(50, 200)
@@ -440,6 +442,9 @@ class ModOverlayService : Service() {
         addToggle(content, "Speed Based", "speedBased", true)
         addToggle(content, "Auto Drop", "autoDrop", false)
 
+        // NEW: Host Voice Typing ON/OFF in settings too
+        addToggle(content, "🎙 Host Voice Typing", "hostVoiceTyping", false)
+
         content.addView(
             panelButton("BACK TO PANEL", 12f, true) {
                 settingsVisible = false
@@ -480,6 +485,16 @@ class ModOverlayService : Service() {
                 } else {
                     prefs.edit().putBoolean(key, next).apply()
                     renderPanel()
+
+                    if (key == "hostVoiceTyping") {
+                        toast(
+                            if (next) {
+                                "Host Voice Typing ON — audio recognition abhi connect nahi hai"
+                            } else {
+                                "Host Voice Typing OFF"
+                            }
+                        )
+                    }
                 }
             }
         )
@@ -500,8 +515,6 @@ class ModOverlayService : Service() {
         toast("Auto Drop stopped")
     }
 
-    // SET SEND POSITION: small draggable + marker.
-    // Release the marker on Yalla's Send button to save its centre.
     private fun startPositionSelection() {
         if (YallaAccessibilityService.instance == null) {
             toast("Pehle FLASH Accessibility enable karo")
@@ -602,7 +615,6 @@ class ModOverlayService : Service() {
                         .putBoolean("sendPositionSaved", true)
                         .apply()
 
-                    // The marker disappears after saving.
                     removeMarkerOnly()
                     renderPanel()
                     toast("Send position save ho gayi")
@@ -628,8 +640,6 @@ class ModOverlayService : Service() {
         showTab()
     }
 
-    // Small handle attached to the screen edge.
-    // Tap to reopen; drag vertically or across the screen to reposition.
     private fun showTab() {
         removeTabOnly()
 
@@ -726,7 +736,6 @@ class ModOverlayService : Service() {
 
                 MotionEvent.ACTION_UP -> {
                     if (dragged) {
-                        // Stick to the nearest screen edge.
                         params.x = if (
                             params.x + view.width / 2 < screenWidth / 2
                         ) {
