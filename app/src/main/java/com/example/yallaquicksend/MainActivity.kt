@@ -1,9 +1,11 @@
 
 package com.example.yallaquicksend
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -25,6 +27,10 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+
+    companion object {
+        private const val REQUEST_RECORD_AUDIO = 301
+    }
 
     private val prefs by lazy {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -69,7 +75,6 @@ class MainActivity : Activity() {
             setBackgroundColor(bg)
         }
 
-        // FIX: Use ViewGroup.LayoutParams
         scroll.addView(
             root,
             ViewGroup.LayoutParams(
@@ -80,7 +85,6 @@ class MainActivity : Activity() {
 
         setContentView(scroll)
 
-        // LOGO HEADER
         val logoFrame = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(8))
@@ -129,7 +133,6 @@ class MainActivity : Activity() {
         }
         root.addView(subtitle)
 
-        // MAIN CONTROL
         section("MAIN CONTROL")
 
         val panelCard = makeCard()
@@ -167,7 +170,6 @@ class MainActivity : Activity() {
 
         root.addView(panelCard)
 
-        // KEYBOARD SETTINGS
         section("KEYBOARD SETTINGS")
 
         val keyboardCard = makeCard()
@@ -189,7 +191,6 @@ class MainActivity : Activity() {
 
         root.addView(keyboardCard)
 
-        // NUMBER AND ALPHABET SETTINGS
         section("NUMBER & ALPHABET")
 
         val sequenceCard = makeCard()
@@ -220,7 +221,6 @@ class MainActivity : Activity() {
 
         root.addView(sequenceCard)
 
-        // SPEED SETTINGS
         section("SPEED CONTROL")
 
         val speedCard = makeCard()
@@ -240,7 +240,6 @@ class MainActivity : Activity() {
 
         root.addView(speedCard)
 
-        // SAVE SETTINGS
         section("SAVE SETTINGS")
 
         val saveCard = makeCard()
@@ -260,7 +259,6 @@ class MainActivity : Activity() {
 
         root.addView(saveCard)
 
-        // KEYBOARD ACTIVATION
         section("ENABLE KEYBOARD")
 
         val keyboardCard2 = makeCard()
@@ -279,7 +277,6 @@ class MainActivity : Activity() {
 
         root.addView(keyboardCard2)
 
-        // PERMISSIONS
         section("PERMISSIONS")
 
         val permissionsCard = makeCard()
@@ -296,9 +293,14 @@ class MainActivity : Activity() {
             }
         )
 
+        permissionsCard.addView(
+            makeButton("MICROPHONE PERMISSION") {
+                requestMicrophonePermission()
+            }
+        )
+
         root.addView(permissionsCard)
 
-        // FOOTER
         val footer = TextView(this).apply {
             text = "FLASH 🌙 QUICK SEND\nXIMENA EDITION"
             gravity = Gravity.CENTER
@@ -307,6 +309,48 @@ class MainActivity : Activity() {
             setPadding(0, dp(24), 0, dp(8))
         }
         root.addView(footer)
+    }
+
+    private fun requestMicrophonePermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            toast("Microphone permission ki zaroorat nahi")
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Microphone permission pehle se ON hai")
+            return
+        }
+
+        requestPermissions(
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            REQUEST_RECORD_AUDIO
+        )
+    }
+
+    @Deprecated("Deprecated by Android; retained for compatibility")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == REQUEST_RECORD_AUDIO) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            ) {
+                toast("Microphone permission allow ho gayi")
+            } else {
+                toast("Host Voice Typing ke liye microphone permission allow karo")
+            }
+        }
     }
 
     private fun loadSettings() {
@@ -369,30 +413,12 @@ class MainActivity : Activity() {
             .putBoolean("autoDrop", autoDrop.isChecked)
             .putBoolean("speedBased", speedBased.isChecked)
             .putBoolean("enterSend", enterSend.isChecked)
-            .putInt(
-                "keyboardSize",
-                keyboardSizeValue.coerceIn(50, 200)
-            )
-            .putInt(
-                "digitCount",
-                digitCountValue.coerceIn(1, 100)
-            )
-            .putInt(
-                "alphabetCount",
-                alphabetCountValue.coerceIn(1, 100)
-            )
-            .putString(
-                "numberSequence",
-                numberSequence.text.toString()
-            )
-            .putString(
-                "alphabetSequence",
-                alphabetSequence.text.toString()
-            )
-            .putInt(
-                "delay",
-                delayValue.coerceIn(0, 5000)
-            )
+            .putInt("keyboardSize", keyboardSizeValue.coerceIn(50, 200))
+            .putInt("digitCount", digitCountValue.coerceIn(1, 100))
+            .putInt("alphabetCount", alphabetCountValue.coerceIn(1, 100))
+            .putString("numberSequence", numberSequence.text.toString())
+            .putString("alphabetSequence", alphabetSequence.text.toString())
+            .putInt("delay", delayValue.coerceIn(0, 5000))
             .apply()
 
         toast("Settings save ho gayi")
@@ -400,9 +426,7 @@ class MainActivity : Activity() {
 
     private fun startOverlay() {
         try {
-            startService(
-                Intent(this, ModOverlayService::class.java)
-            )
+            startService(Intent(this, ModOverlayService::class.java))
         } catch (e: Exception) {
             toast("Floating panel start nahi hua: ${e.message}")
         }
@@ -410,9 +434,7 @@ class MainActivity : Activity() {
 
     private fun stopOverlay() {
         try {
-            stopService(
-                Intent(this, ModOverlayService::class.java)
-            )
+            stopService(Intent(this, ModOverlayService::class.java))
         } catch (_: Exception) {
             toast("Panel band nahi ho saka")
         }
@@ -434,9 +456,7 @@ class MainActivity : Activity() {
 
     private fun openAccessibilitySettings() {
         try {
-            startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            )
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } catch (_: Exception) {
             toast("Accessibility settings open nahi hui")
         }
@@ -444,9 +464,7 @@ class MainActivity : Activity() {
 
     private fun openInputSettings() {
         try {
-            startActivity(
-                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
-            )
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         } catch (_: Exception) {
             toast("Keyboard settings open nahi hui")
         }
@@ -532,12 +550,7 @@ class MainActivity : Activity() {
             textSize = 14f
             isSingleLine = true
 
-            setPadding(
-                dp(12),
-                dp(8),
-                dp(12),
-                dp(8)
-            )
+            setPadding(dp(12), dp(8), dp(12), dp(8))
 
             background = rounded(
                 Color.rgb(21, 17, 34),
@@ -571,9 +584,7 @@ class MainActivity : Activity() {
             setTextColor(white)
             background = rounded(purple, dp(12), purple)
 
-            setOnClickListener {
-                action()
-            }
+            setOnClickListener { action() }
 
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -597,9 +608,7 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int): Int {
-        return (
-            value * resources.displayMetrics.density
-        ).toInt()
+        return (value * resources.displayMetrics.density).toInt()
     }
 
     private fun toast(message: String) {
