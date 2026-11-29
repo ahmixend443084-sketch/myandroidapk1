@@ -37,7 +37,6 @@ class QuickKeyboardService : InputMethodService() {
     private lateinit var keyboardRoot: LinearLayout
     private var keyboardRows: LinearLayout? = null
 
-    // Auto Drop typing state
     private var autoDropCount = 0
     private var autoSendInProgress = false
 
@@ -45,20 +44,46 @@ class QuickKeyboardService : InputMethodService() {
     private val pendingMessages = ArrayDeque<String>()
     private val maxPendingAutoSends = 20
 
-    // Delete long-press state
     private var deletePressed = false
 
     private val deleteInitialDelay = 350L
     private val deleteRepeatDelay = 50L
 
+    // Delete ka apna callback.
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
             if (stopped || !deletePressed) return
 
             deleteCharacter()
 
-            if (deletePressed && !stopped) {
+            if (!stopped && deletePressed) {
                 handler.postDelayed(this, deleteRepeatDelay)
+            }
+        }
+    }
+
+    // Auto Send ka callback Delete se alag hai.
+    private val autoSendRunnable = object : Runnable {
+        override fun run() {
+            try {
+                if (!stopped && autoDrop) {
+                    sendAutomaticAction()
+                }
+            } finally {
+                autoSendInProgress = false
+
+                if (!stopped && autoDrop) {
+                    processAutoSendQueue()
+                }
+            }
+        }
+    }
+
+    // Queue retry ka callback bhi alag hai.
+    private val queueRetryRunnable = object : Runnable {
+        override fun run() {
+            if (!stopped && autoDrop) {
+                processAutoSendQueue()
             }
         }
     }
@@ -90,17 +115,19 @@ class QuickKeyboardService : InputMethodService() {
                 key == "uppercaseMode"
             ) {
                 handler.post {
+                    if (stopped) return@post
+
                     loadSettings()
 
                     if (key == "autoDrop" && !autoDrop) {
-                        stopPendingActions()
+                        stopAutoSendActions()
                     }
 
-                    if (::keyboardRoot.isInitialized && !stopped) {
+                    if (::keyboardRoot.isInitialized) {
                         renderKeys()
                     }
 
-                    if (!stopped && autoDrop) {
+                    if (autoDrop) {
                         processAutoSendQueue()
                     }
                 }
@@ -155,7 +182,6 @@ class QuickKeyboardService : InputMethodService() {
             renderKeys()
         }
 
-        // Retry any queued messages when input becomes available.
         handler.post {
             if (!stopped && autoDrop) {
                 processAutoSendQueue()
@@ -180,17 +206,22 @@ class QuickKeyboardService : InputMethodService() {
         super.onDestroy()
     }
 
+    private fun stopAutoSendActions() {
+        handler.removeCallbacks(autoSendRunnable)
+        handler.removeCallbacks(queueRetryRunnable)
+        autoSendInProgress = false
+        pendingMessages.clear()
+    }
+
     private fun stopPendingActions() {
         deletePressed = false
 
         handler.removeCallbacks(deleteRepeatRunnable)
-        handler.removeCallbacksAndMessages(null)
+
+        stopAutoSendActions()
 
         autoDropCount = 0
-        autoSendInProgress = false
-
         hiddenBuffer.clear()
-        pendingMessages.clear()
     }
 
     private fun buildKeyboard(): View {
@@ -648,9 +679,10 @@ class QuickKeyboardService : InputMethodService() {
                                     deleteRepeatRunnable
                                 )
 
-                                // First delete happens immediately.
+                                // Pehla delete foran.
                                 deleteCharacter()
 
+                                // Phir long-press repeat.
                                 handler.postDelayed(
                                     deleteRepeatRunnable,
                                     deleteInitialDelay
@@ -708,11 +740,14 @@ class QuickKeyboardService : InputMethodService() {
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
-        // Avoid reloading SharedPreferences on every key press.
         val connection = currentInputConnection ?: return
 
         if (!autoDrop) {
-            connection.commitText(value, 1)
+            try {
+                connection.commitText(value, 1)
+            } catch (_: Exception) {
+                // Input connection temporary unavailable.
+            }
             return
         }
 
@@ -759,52 +794,33 @@ class QuickKeyboardService : InputMethodService() {
         val connection = currentInputConnection ?: return
         val message = pendingMessages.peekFirst() ?: return
 
-        pendingMessages.removeFirst()
         autoSendInProgress = true
 
         try {
             connection.commitText(message, 1)
-        } catch (e: Exception) {
+            pendingMessages.removeFirst()
+        } catch (_: Exception) {
             autoSendInProgress = false
-            pendingMessages.addFirst(message)
 
-            // Retry if the input connection is temporarily unavailable.
-            handler.postDelayed({
-                if (!stopped && autoDrop) {
-                    processAutoSendQueue()
-                }
-            }, 100L)
-
+            handler.removeCallbacks(queueRetryRunnable)
+            handler.postDelayed(queueRetryRunnable, 150L)
             return
         }
 
-        // Speed Based ON: use the configured delay.
-        // Speed Based OFF: use the minimum delay.
         val waitMs = if (speedBased) {
             delayMs.coerceAtLeast(0).toLong()
         } else {
             0L
         }
 
-        handler.postDelayed({
-            try {
-                if (!stopped && autoDrop) {
-                    sendAutomaticAction()
-                }
-            } finally {
-                autoSendInProgress = false
-
-                if (!stopped && autoDrop) {
-                    processAutoSendQueue()
-                }
-            }
-        }, waitMs)
+        handler.removeCallbacks(autoSendRunnable)
+        handler.postDelayed(autoSendRunnable, waitMs)
     }
 
     private fun deleteCharacter() {
         if (stopped) return
 
-        // Avoid loading settings on every Delete press.
+        // Auto Drop mein abhi tak send na hone wala text delete karo.
         if (autoDrop && hiddenBuffer.isNotEmpty()) {
             val lastIndex = hiddenBuffer.offsetByCodePoints(
                 hiddenBuffer.length,
@@ -825,22 +841,26 @@ class QuickKeyboardService : InputMethodService() {
 
         val connection = currentInputConnection ?: return
 
-        val deleted = connection.deleteSurroundingText(1, 0)
+        try {
+            val deleted = connection.deleteSurroundingText(1, 0)
 
-        if (!deleted) {
-            connection.sendKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_DOWN,
-                    KeyEvent.KEYCODE_DEL
+            if (!deleted) {
+                connection.sendKeyEvent(
+                    KeyEvent(
+                        KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_DEL
+                    )
                 )
-            )
 
-            connection.sendKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_UP,
-                    KeyEvent.KEYCODE_DEL
+                connection.sendKeyEvent(
+                    KeyEvent(
+                        KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_DEL
+                    )
                 )
-            )
+            }
+        } catch (_: Exception) {
+            // Input connection temporary unavailable.
         }
     }
 
@@ -856,7 +876,15 @@ class QuickKeyboardService : InputMethodService() {
             hiddenBuffer.clear()
             autoDropCount = 0
 
-            connection.commitText(remainingText, 1)
+            try {
+                connection.commitText(remainingText, 1)
+            } catch (_: Exception) {
+                hiddenBuffer.append(remainingText)
+                autoDropCount = remainingText.count {
+                    !it.isWhitespace()
+                }
+                return
+            }
 
             handler.post {
                 if (!stopped) {
@@ -881,19 +909,23 @@ class QuickKeyboardService : InputMethodService() {
     private fun sendEnterKey() {
         val connection = currentInputConnection ?: return
 
-        connection.sendKeyEvent(
-            KeyEvent(
-                KeyEvent.ACTION_DOWN,
-                KeyEvent.KEYCODE_ENTER
+        try {
+            connection.sendKeyEvent(
+                KeyEvent(
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_ENTER
+                )
             )
-        )
 
-        connection.sendKeyEvent(
-            KeyEvent(
-                KeyEvent.ACTION_UP,
-                KeyEvent.KEYCODE_ENTER
+            connection.sendKeyEvent(
+                KeyEvent(
+                    KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_ENTER
+                )
             )
-        )
+        } catch (_: Exception) {
+            // Input connection temporary unavailable.
+        }
     }
 
     private fun sendManualAction() {
