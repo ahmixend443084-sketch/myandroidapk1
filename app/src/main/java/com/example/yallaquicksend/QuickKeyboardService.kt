@@ -233,9 +233,7 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     /**
-     * HostVoiceService recognized text ko is method se keyboard tak bhejega.
-     * Text existing typeText() se guzarta hai, is liye Auto Drop ka
-     * current behavior bhi apply hota hai.
+     * Voice recognition se milne wala text keyboard mein type karta hai.
      */
     fun typeVoiceText(value: String) {
         if (value.isEmpty()) return
@@ -245,6 +243,14 @@ class QuickKeyboardService : InputMethodService() {
                 typeText(value)
             }
         }
+    }
+
+    /**
+     * ModOverlayService ka insertVoiceText() call isi method se handle hoga.
+     * Dono methods existing typeText() use karte hain.
+     */
+    fun insertVoiceText(value: String) {
+        typeVoiceText(value)
     }
 
     private fun stopAutoSendActions() {
