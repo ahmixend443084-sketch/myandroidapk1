@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -36,13 +37,31 @@ class QuickKeyboardService : InputMethodService() {
     private lateinit var keyboardRoot: LinearLayout
     private var keyboardRows: LinearLayout? = null
 
-    // Hidden typing state
+    // Auto Drop typing state
     private var autoDropCount = 0
     private var autoSendInProgress = false
 
     private val hiddenBuffer = StringBuilder()
     private val pendingMessages = ArrayDeque<String>()
     private val maxPendingAutoSends = 20
+
+    // Delete long-press state
+    private var deletePressed = false
+
+    private val deleteInitialDelay = 350L
+    private val deleteRepeatDelay = 50L
+
+    private val deleteRepeatRunnable = object : Runnable {
+        override fun run() {
+            if (stopped || !deletePressed) return
+
+            deleteCharacter()
+
+            if (deletePressed && !stopped) {
+                handler.postDelayed(this, deleteRepeatDelay)
+            }
+        }
+    }
 
     private val prefs: SharedPreferences by lazy {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -87,7 +106,9 @@ class QuickKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         loadSettings()
-        prefs.registerOnSharedPreferenceChangeListener(settingsListener)
+        prefs.registerOnSharedPreferenceChangeListener(
+            settingsListener
+        )
     }
 
     private fun loadSettings() {
@@ -98,7 +119,6 @@ class QuickKeyboardService : InputMethodService() {
         keyboardSize = prefs.getInt("keyboardSize", 100)
             .coerceIn(50, 200)
 
-        // -10 supported as FASTEST mode.
         delayMs = prefs.getInt("delay", 50)
             .coerceIn(-10, 5000)
 
@@ -139,11 +159,17 @@ class QuickKeyboardService : InputMethodService() {
     override fun onDestroy() {
         stopped = true
         stopPendingActions()
-        prefs.unregisterOnSharedPreferenceChangeListener(settingsListener)
+
+        prefs.unregisterOnSharedPreferenceChangeListener(
+            settingsListener
+        )
+
         super.onDestroy()
     }
 
     private fun stopPendingActions() {
+        deletePressed = false
+        handler.removeCallbacks(deleteRepeatRunnable)
         handler.removeCallbacksAndMessages(null)
 
         autoDropCount = 0
@@ -192,7 +218,6 @@ class QuickKeyboardService : InputMethodService() {
         val rows = keyboardRows ?: return
         rows.removeAllViews()
 
-        // ABC aur NUM dono mein toolbar ki jagah barabar.
         if (numbersMode) {
             addReservedToolbarSpace(rows)
             renderNumberPad(rows)
@@ -272,7 +297,11 @@ class QuickKeyboardService : InputMethodService() {
                 functionKey = true,
                 action = action
             ),
-            LinearLayout.LayoutParams(0, dp(keyHeight()), weight).apply {
+            LinearLayout.LayoutParams(
+                0,
+                dp(keyHeight()),
+                weight
+            ).apply {
                 setMargins(dp(2), dp(2), dp(2), dp(2))
             }
         )
@@ -358,7 +387,11 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             left,
-            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
+            LinearLayout.LayoutParams(
+                0,
+                dp(totalHeight),
+                0.85f
+            )
         )
 
         val grid = LinearLayout(this).apply {
@@ -379,7 +412,11 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             grid,
-            LinearLayout.LayoutParams(0, dp(totalHeight), 3f)
+            LinearLayout.LayoutParams(
+                0,
+                dp(totalHeight),
+                3f
+            )
         )
 
         val actions = LinearLayout(this).apply {
@@ -424,7 +461,11 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             actions,
-            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
+            LinearLayout.LayoutParams(
+                0,
+                dp(totalHeight),
+                0.85f
+            )
         )
 
         rows.addView(
@@ -579,14 +620,71 @@ class QuickKeyboardService : InputMethodService() {
                 }
             }
 
-            setOnClickListener {
-                if (!stopped) action()
+            if (label == "⌫") {
+                // First deletion happens immediately.
+                // Holding the button repeats deletion.
+                // Releasing or cancelling stops it.
+                setOnTouchListener { view, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            if (!stopped) {
+                                deletePressed = true
+                                handler.removeCallbacks(
+                                    deleteRepeatRunnable
+                                )
+
+                                deleteCharacter()
+
+                                handler.postDelayed(
+                                    deleteRepeatRunnable,
+                                    deleteInitialDelay
+                                )
+
+                                view.isPressed = true
+                            }
+                            true
+                        }
+
+                        MotionEvent.ACTION_UP,
+                        MotionEvent.ACTION_CANCEL -> {
+                            deletePressed = false
+
+                            handler.removeCallbacks(
+                                deleteRepeatRunnable
+                            )
+
+                            view.isPressed = false
+                            true
+                        }
+
+                        MotionEvent.ACTION_MOVE -> {
+                            val inside =
+                                event.x >= 0 &&
+                                event.x < view.width &&
+                                event.y >= 0 &&
+                                event.y < view.height
+
+                            if (!inside && deletePressed) {
+                                deletePressed = false
+                                handler.removeCallbacks(
+                                    deleteRepeatRunnable
+                                )
+                            }
+
+                            true
+                        }
+
+                        else -> true
+                    }
+                }
+            } else {
+                setOnClickListener {
+                    if (!stopped) action()
+                }
             }
         }
     }
 
-    // Auto Drop ON: collect text in memory instead of inserting
-    // every character into the target app immediately.
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
@@ -644,15 +742,11 @@ class QuickKeyboardService : InputMethodService() {
         val connection = currentInputConnection ?: return
         val message = pendingMessages.peekFirst() ?: return
 
-        // Remove only after a connection is available.
         pendingMessages.removeFirst()
         autoSendInProgress = true
 
-        // Text becomes visible in the target field at this point.
         connection.commitText(message, 1)
 
-        // Negative delay means FASTEST available mode, not
-        // execution faster than Android permits.
         val waitMs = delayMs.coerceAtLeast(0).toLong()
 
         handler.postDelayed({
@@ -704,6 +798,7 @@ class QuickKeyboardService : InputMethodService() {
                     KeyEvent.KEYCODE_DEL
                 )
             )
+
             connection.sendKeyEvent(
                 KeyEvent(
                     KeyEvent.ACTION_UP,
@@ -756,6 +851,7 @@ class QuickKeyboardService : InputMethodService() {
                 KeyEvent.KEYCODE_ENTER
             )
         )
+
         connection.sendKeyEvent(
             KeyEvent(
                 KeyEvent.ACTION_UP,
