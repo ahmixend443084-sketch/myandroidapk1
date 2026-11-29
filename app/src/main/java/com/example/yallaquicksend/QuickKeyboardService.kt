@@ -21,6 +21,12 @@ import java.util.ArrayDeque
 
 class QuickKeyboardService : InputMethodService() {
 
+    companion object {
+        @Volatile
+        var instance: QuickKeyboardService? = null
+            private set
+    }
+
     private val handler = Handler(Looper.getMainLooper())
 
     private var numbersMode = false
@@ -61,7 +67,6 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    // Agla message tab process hoga jab send gesture complete ho.
     private val autoSendRunnable = object : Runnable {
         override fun run() {
             if (stopped || !autoDrop) {
@@ -80,7 +85,6 @@ class QuickKeyboardService : InputMethodService() {
                     if (success) {
                         processAutoSendQueue()
                     } else {
-                        // Failure par endless retry se bachao.
                         pendingMessages.clear()
                         showToast(
                             "Auto Send fail: Yalla screen aur Send position check karo"
@@ -163,7 +167,7 @@ class QuickKeyboardService : InputMethodService() {
             .coerceIn(50, 200)
 
         delayMs = prefs.getInt("delay", 50)
-            .coerceIn(-10, 5000)
+            .coerceIn(0, 5000)
 
         alphabetCount = prefs.getInt(
             "alphabetCount",
@@ -176,6 +180,7 @@ class QuickKeyboardService : InputMethodService() {
     override fun onCreateInputView(): View {
         loadSettings()
         stopped = false
+        instance = this
         return buildKeyboard()
     }
 
@@ -187,6 +192,7 @@ class QuickKeyboardService : InputMethodService() {
 
         loadSettings()
         stopped = false
+        instance = this
 
         if (::keyboardRoot.isInitialized) {
             renderKeys()
@@ -201,12 +207,22 @@ class QuickKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         stopped = true
+
+        if (instance === this) {
+            instance = null
+        }
+
         stopPendingActions()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
         stopped = true
+
+        if (instance === this) {
+            instance = null
+        }
+
         stopPendingActions()
 
         prefs.unregisterOnSharedPreferenceChangeListener(
@@ -214,6 +230,21 @@ class QuickKeyboardService : InputMethodService() {
         )
 
         super.onDestroy()
+    }
+
+    /**
+     * HostVoiceService recognized text ko is method se keyboard tak bhejega.
+     * Text existing typeText() se guzarta hai, is liye Auto Drop ka
+     * current behavior bhi apply hota hai.
+     */
+    fun typeVoiceText(value: String) {
+        if (value.isEmpty()) return
+
+        handler.post {
+            if (!stopped && instance === this) {
+                typeText(value)
+            }
+        }
     }
 
     private fun stopAutoSendActions() {
