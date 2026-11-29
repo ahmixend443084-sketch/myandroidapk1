@@ -1,3 +1,4 @@
+
 package com.example.yallaquicksend
 
 import android.accessibilityservice.AccessibilityService
@@ -22,7 +23,7 @@ class YallaAccessibilityService : AccessibilityService() {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
     }
 
-    // Ek waqt mein sirf ek send gesture.
+    // Ek waqt mein ek saved-position gesture.
     private val gestureInProgress = AtomicBoolean(false)
 
     override fun onServiceConnected() {
@@ -31,11 +32,11 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Unnecessary event processing nahi karte.
+        // Unnecessary events process nahi karte.
     }
 
     override fun onInterrupt() {
-        // Koi continuous task nahi chal raha.
+        gestureInProgress.set(false)
     }
 
     override fun onDestroy() {
@@ -55,7 +56,7 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Saved Send position par fast, controlled tap.
+     * Saved Send Position par controlled, low-duration tap.
      */
     fun tapSavedSendPosition(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
@@ -88,7 +89,7 @@ class YallaAccessibilityService : AccessibilityService() {
                 GestureDescription.StrokeDescription(
                     path,
                     0L,
-                    60L
+                    50L
                 )
             )
             .build()
@@ -97,6 +98,7 @@ class YallaAccessibilityService : AccessibilityService() {
             val accepted = dispatchGesture(
                 gesture,
                 object : GestureResultCallback() {
+
                     override fun onCompleted(
                         gestureDescription: GestureDescription
                     ) {
@@ -124,7 +126,7 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Visible Send button ko accessibility se click karna.
+     * Fallback: visible Send button ko accessibility se click karo.
      */
     fun clickVisibleSend(): Boolean {
         val root = rootInActiveWindow ?: return false
