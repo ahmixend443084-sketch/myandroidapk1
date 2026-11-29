@@ -1,9 +1,11 @@
 
 package com.example.yallaquicksend
 
+import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -35,6 +37,7 @@ class ModOverlayService : Service() {
     private var markerParams: WindowManager.LayoutParams? = null
 
     private var settingsVisible = false
+    private var hostVoiceService: HostVoiceService? = null
 
     private val prefs by lazy {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -74,7 +77,128 @@ class ModOverlayService : Service() {
             showMainPanel()
         }
 
+        if (prefs.getBoolean("hostVoiceTyping", false)) {
+            startHostVoiceTyping()
+        }
+
         return START_NOT_STICKY
+    }
+
+    private fun hasMicrophonePermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestMicrophonePermission() {
+        prefs.edit().putBoolean("hostVoiceTyping", false).apply()
+
+        toast("Microphone permission allow karne ke liye FLASH app khol raha hoon")
+
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                putExtra("requestHostVoicePermission", true)
+            }
+
+            startActivity(intent)
+            renderPanel()
+        } catch (_: Exception) {
+            toast("FLASH app khol kar Microphone permission allow karo")
+        }
+    }
+
+    private fun startHostVoiceTyping() {
+        if (!prefs.getBoolean("hostVoiceTyping", false)) return
+
+        if (!hasMicrophonePermission()) {
+            requestMicrophonePermission()
+            return
+        }
+
+        if (hostVoiceService != null) return
+
+        try {
+            val voice = HostVoiceService(
+                this,
+                onWordsRecognized = { recognizedText ->
+                    if (recognizedText.isNotBlank()) {
+                        val keyboard = QuickKeyboardService.instance
+
+                        if (keyboard != null) {
+                            keyboard.insertVoiceText(recognizedText)
+                        } else {
+                            toast(
+                                "Yalla chat mein FLASH keyboard select karo"
+                            )
+                        }
+                    }
+                },
+                onStatusChanged = { status ->
+                    if (status.isNotBlank()) {
+                        toast(status)
+                    }
+                }
+            )
+
+            if (!voice.isAvailable()) {
+                prefs.edit()
+                    .putBoolean("hostVoiceTyping", false)
+                    .apply()
+
+                toast("Is device par Speech Recognition available nahi hai")
+                renderPanel()
+                return
+            }
+
+            hostVoiceService = voice
+            voice.start()
+
+            toast("Host Voice Typing ON")
+        } catch (_: SecurityException) {
+            hostVoiceService = null
+            prefs.edit().putBoolean("hostVoiceTyping", false).apply()
+            toast("Microphone permission allow karo")
+            renderPanel()
+        } catch (_: Exception) {
+            hostVoiceService = null
+            prefs.edit().putBoolean("hostVoiceTyping", false).apply()
+            toast("Voice recognition start nahi hui")
+            renderPanel()
+        }
+    }
+
+    private fun stopHostVoiceTyping(showMessage: Boolean = true) {
+        try {
+            hostVoiceService?.stop()
+        } catch (_: Exception) {
+        }
+
+        hostVoiceService = null
+
+        if (showMessage) {
+            toast("Host Voice Typing OFF")
+        }
+    }
+
+    private fun setHostVoiceTyping(enabled: Boolean) {
+        if (enabled) {
+            if (!hasMicrophonePermission()) {
+                requestMicrophonePermission()
+                return
+            }
+
+            prefs.edit().putBoolean("hostVoiceTyping", true).apply()
+            startHostVoiceTyping()
+        } else {
+            prefs.edit().putBoolean("hostVoiceTyping", false).apply()
+            stopHostVoiceTyping()
+        }
+
+        renderPanel()
     }
 
     private fun overlayType(): Int {
@@ -319,8 +443,12 @@ class ModOverlayService : Service() {
 
         content.addView(countRow)
 
-        // NEW: Host Voice Typing ON/OFF
-        addToggle(content, "🎙 Host Voice Typing", "hostVoiceTyping", false)
+        addToggle(
+            content,
+            "🎙 Host Voice Typing",
+            "hostVoiceTyping",
+            false
+        )
 
         val keyboardSize = prefs.getInt("keyboardSize", 100)
             .coerceIn(50, 200)
@@ -442,8 +570,12 @@ class ModOverlayService : Service() {
         addToggle(content, "Speed Based", "speedBased", true)
         addToggle(content, "Auto Drop", "autoDrop", false)
 
-        // NEW: Host Voice Typing ON/OFF in settings too
-        addToggle(content, "🎙 Host Voice Typing", "hostVoiceTyping", false)
+        addToggle(
+            content,
+            "🎙 Host Voice Typing",
+            "hostVoiceTyping",
+            false
+        )
 
         content.addView(
             panelButton("BACK TO PANEL", 12f, true) {
@@ -480,20 +612,13 @@ class ModOverlayService : Service() {
             ) {
                 val next = !prefs.getBoolean(key, defaultValue)
 
-                if (key == "autoDrop") {
-                    setAutoDrop(next)
-                } else {
-                    prefs.edit().putBoolean(key, next).apply()
-                    renderPanel()
+                when (key) {
+                    "autoDrop" -> setAutoDrop(next)
+                    "hostVoiceTyping" -> setHostVoiceTyping(next)
 
-                    if (key == "hostVoiceTyping") {
-                        toast(
-                            if (next) {
-                                "Host Voice Typing ON — audio recognition abhi connect nahi hai"
-                            } else {
-                                "Host Voice Typing OFF"
-                            }
-                        )
+                    else -> {
+                        prefs.edit().putBoolean(key, next).apply()
+                        renderPanel()
                     }
                 }
             }
@@ -897,6 +1022,8 @@ class ModOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        stopHostVoiceTyping(showMessage = false)
+
         removePanelOnly()
         removeTabOnly()
         removeMarkerOnly()
