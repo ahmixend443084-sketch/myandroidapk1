@@ -49,7 +49,6 @@ class QuickKeyboardService : InputMethodService() {
     private val deleteInitialDelay = 350L
     private val deleteRepeatDelay = 50L
 
-    // Delete ka apna callback.
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
             if (stopped || !deletePressed) return
@@ -62,24 +61,36 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    // Auto Send ka callback Delete se alag hai.
+    // Agla message tab process hoga jab send gesture complete ho.
     private val autoSendRunnable = object : Runnable {
         override fun run() {
-            try {
-                if (!stopped && autoDrop) {
-                    sendAutomaticAction()
-                }
-            } finally {
+            if (stopped || !autoDrop) {
                 autoSendInProgress = false
+                return
+            }
 
-                if (!stopped && autoDrop) {
-                    processAutoSendQueue()
+            sendAutomaticAction { success ->
+                handler.post {
+                    autoSendInProgress = false
+
+                    if (stopped || !autoDrop) {
+                        return@post
+                    }
+
+                    if (success) {
+                        processAutoSendQueue()
+                    } else {
+                        // Failure par endless retry se bachao.
+                        pendingMessages.clear()
+                        showToast(
+                            "Auto Send fail: Yalla screen aur Send position check karo"
+                        )
+                    }
                 }
             }
         }
     }
 
-    // Queue retry ka callback bhi alag hai.
     private val queueRetryRunnable = object : Runnable {
         override fun run() {
             if (!stopped && autoDrop) {
@@ -136,7 +147,6 @@ class QuickKeyboardService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-
         loadSettings()
 
         prefs.registerOnSharedPreferenceChangeListener(
@@ -215,7 +225,6 @@ class QuickKeyboardService : InputMethodService() {
 
     private fun stopPendingActions() {
         deletePressed = false
-
         handler.removeCallbacks(deleteRepeatRunnable)
 
         stopAutoSendActions()
@@ -228,7 +237,6 @@ class QuickKeyboardService : InputMethodService() {
         keyboardRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-
             setPadding(dp(4), dp(4), dp(4), dp(4))
 
             background = GradientDrawable().apply {
@@ -679,10 +687,8 @@ class QuickKeyboardService : InputMethodService() {
                                     deleteRepeatRunnable
                                 )
 
-                                // Pehla delete foran.
                                 deleteCharacter()
 
-                                // Phir long-press repeat.
                                 handler.postDelayed(
                                     deleteRepeatRunnable,
                                     deleteInitialDelay
@@ -746,13 +752,12 @@ class QuickKeyboardService : InputMethodService() {
             try {
                 connection.commitText(value, 1)
             } catch (_: Exception) {
-                // Input connection temporary unavailable.
+                // Input connection temporarily unavailable.
             }
             return
         }
 
         hiddenBuffer.append(value)
-
         autoDropCount += value.count { !it.isWhitespace() }
 
         val threshold = alphabetCount.coerceIn(1, 10)
@@ -814,13 +819,17 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         handler.removeCallbacks(autoSendRunnable)
-        handler.postDelayed(autoSendRunnable, waitMs)
+
+        if (waitMs == 0L) {
+            handler.post(autoSendRunnable)
+        } else {
+            handler.postDelayed(autoSendRunnable, waitMs)
+        }
     }
 
     private fun deleteCharacter() {
         if (stopped) return
 
-        // Auto Drop mein abhi tak send na hone wala text delete karo.
         if (autoDrop && hiddenBuffer.isNotEmpty()) {
             val lastIndex = hiddenBuffer.offsetByCodePoints(
                 hiddenBuffer.length,
@@ -860,7 +869,7 @@ class QuickKeyboardService : InputMethodService() {
                 )
             }
         } catch (_: Exception) {
-            // Input connection temporary unavailable.
+            // Input connection temporarily unavailable.
         }
     }
 
@@ -924,7 +933,7 @@ class QuickKeyboardService : InputMethodService() {
                 )
             )
         } catch (_: Exception) {
-            // Input connection temporary unavailable.
+            // Input connection temporarily unavailable.
         }
     }
 
@@ -950,28 +959,33 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    private fun sendAutomaticAction() {
-        if (stopped || !autoDrop) return
+    private fun sendAutomaticAction(
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (stopped || !autoDrop) {
+            onComplete(false)
+            return
+        }
 
         val service = YallaAccessibilityService.instance
 
         if (service == null) {
             showToast("FLASH: Accessibility Service ON karo")
+            onComplete(false)
             return
         }
 
-        val sent = if (service.hasSavedSendPosition()) {
-            service.tapSavedSendPosition() ||
-                service.clickVisibleSend()
-        } else {
-            service.clickVisibleSend()
+        if (service.hasSavedSendPosition()) {
+            val accepted = service.tapSavedSendPosition { success ->
+                onComplete(success)
+            }
+
+            if (accepted) {
+                return
+            }
         }
 
-        if (!sent) {
-            showToast(
-                "Auto Send fail: Yalla screen aur saved position check karo"
-            )
-        }
+        onComplete(service.clickVisibleSend())
     }
 
     private fun keyHeight(): Int {
