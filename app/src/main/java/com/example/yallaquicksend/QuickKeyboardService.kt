@@ -78,11 +78,12 @@ class QuickKeyboardService : InputMethodService() {
                 handler.post {
                     autoSendInProgress = false
 
-                    if (stopped || !autoDrop) {
-                        return@post
-                    }
+                    if (stopped || !autoDrop) return@post
 
                     if (success) {
+                        if (pendingMessages.isNotEmpty()) {
+                            pendingMessages.removeFirst()
+                        }
                         processAutoSendQueue()
                     } else {
                         pendingMessages.clear()
@@ -132,9 +133,10 @@ class QuickKeyboardService : InputMethodService() {
                 handler.post {
                     if (stopped) return@post
 
+                    val previousAutoDrop = autoDrop
                     loadSettings()
 
-                    if (key == "autoDrop" && !autoDrop) {
+                    if (previousAutoDrop && !autoDrop) {
                         stopAutoSendActions()
                     }
 
@@ -152,10 +154,7 @@ class QuickKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         loadSettings()
-
-        prefs.registerOnSharedPreferenceChangeListener(
-            settingsListener
-        )
+        prefs.registerOnSharedPreferenceChangeListener(settingsListener)
     }
 
     private fun loadSettings() {
@@ -224,17 +223,11 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         stopPendingActions()
-
-        prefs.unregisterOnSharedPreferenceChangeListener(
-            settingsListener
-        )
+        prefs.unregisterOnSharedPreferenceChangeListener(settingsListener)
 
         super.onDestroy()
     }
 
-    /**
-     * Voice recognition se milne wala text keyboard mein type karta hai.
-     */
     fun typeVoiceText(value: String) {
         if (value.isEmpty()) return
 
@@ -245,10 +238,6 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    /**
-     * ModOverlayService ka insertVoiceText() call isi method se handle hoga.
-     * Dono methods existing typeText() use karte hain.
-     */
     fun insertVoiceText(value: String) {
         typeVoiceText(value)
     }
@@ -317,6 +306,7 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         keyboardRoot.requestLayout()
+        keyboardRoot.invalidate()
     }
 
     private fun addReservedToolbarSpace(parent: LinearLayout) {
@@ -416,11 +406,9 @@ class QuickKeyboardService : InputMethodService() {
             when (key) {
                 "SHIFT" -> {
                     uppercaseMode = !uppercaseMode
-
                     prefs.edit()
                         .putBoolean("uppercaseMode", uppercaseMode)
                         .apply()
-
                     renderKeys()
                 }
 
@@ -479,11 +467,7 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             left,
-            LinearLayout.LayoutParams(
-                0,
-                dp(totalHeight),
-                0.85f
-            )
+            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
         )
 
         val grid = LinearLayout(this).apply {
@@ -504,11 +488,7 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             grid,
-            LinearLayout.LayoutParams(
-                0,
-                dp(totalHeight),
-                3f
-            )
+            LinearLayout.LayoutParams(0, dp(totalHeight), 3f)
         )
 
         val actions = LinearLayout(this).apply {
@@ -553,11 +533,7 @@ class QuickKeyboardService : InputMethodService() {
 
         content.addView(
             actions,
-            LinearLayout.LayoutParams(
-                0,
-                dp(totalHeight),
-                0.85f
-            )
+            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
         )
 
         rows.addView(
@@ -608,7 +584,6 @@ class QuickKeyboardService : InputMethodService() {
             val display = when (key) {
                 "SHIFT" -> if (uppercaseMode) "⬆" else "⇧"
                 "SPACE" -> "English"
-
                 else -> if (key.length == 1 && key[0].isLetter()) {
                     if (uppercaseMode) key.uppercase() else key
                 } else {
@@ -623,9 +598,7 @@ class QuickKeyboardService : InputMethodService() {
                 else -> keyTextSize()
             }
 
-            val isFunction = key in listOf(
-                "SHIFT", "⌫", "?123", "SEND"
-            )
+            val isFunction = key in listOf("SHIFT", "⌫", "?123", "SEND")
 
             row.addView(
                 makeButton(
@@ -671,11 +644,7 @@ class QuickKeyboardService : InputMethodService() {
             this.textSize = textSize
             isAllCaps = false
 
-            typeface = Typeface.create(
-                "sans-serif-medium",
-                Typeface.NORMAL
-            )
-
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             includeFontPadding = false
             gravity = Gravity.CENTER
             minWidth = 0
@@ -719,32 +688,21 @@ class QuickKeyboardService : InputMethodService() {
                         MotionEvent.ACTION_DOWN -> {
                             if (!stopped) {
                                 deletePressed = true
-
-                                handler.removeCallbacks(
-                                    deleteRepeatRunnable
-                                )
-
+                                handler.removeCallbacks(deleteRepeatRunnable)
                                 deleteCharacter()
-
                                 handler.postDelayed(
                                     deleteRepeatRunnable,
                                     deleteInitialDelay
                                 )
-
                                 view.isPressed = true
                             }
-
                             true
                         }
 
                         MotionEvent.ACTION_UP,
                         MotionEvent.ACTION_CANCEL -> {
                             deletePressed = false
-
-                            handler.removeCallbacks(
-                                deleteRepeatRunnable
-                            )
-
+                            handler.removeCallbacks(deleteRepeatRunnable)
                             view.isPressed = false
                             true
                         }
@@ -758,12 +716,8 @@ class QuickKeyboardService : InputMethodService() {
 
                             if (!inside && deletePressed) {
                                 deletePressed = false
-
-                                handler.removeCallbacks(
-                                    deleteRepeatRunnable
-                                )
+                                handler.removeCallbacks(deleteRepeatRunnable)
                             }
-
                             true
                         }
 
@@ -772,14 +726,16 @@ class QuickKeyboardService : InputMethodService() {
                 }
             } else {
                 setOnClickListener {
-                    if (!stopped) {
-                        action()
-                    }
+                    if (!stopped) action()
                 }
             }
         }
     }
 
+    /**
+     * Text ko foran input field mein show karta hai.
+     * Har alphabet ya digit threshold mein count hota hai.
+     */
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
@@ -789,25 +745,23 @@ class QuickKeyboardService : InputMethodService() {
             try {
                 connection.commitText(value, 1)
             } catch (_: Exception) {
-                // Input connection temporarily unavailable.
             }
             return
         }
 
-        hiddenBuffer.append(value)
-        autoDropCount += value.count { !it.isWhitespace() }
+        try {
+            if (!connection.commitText(value, 1)) return
+        } catch (_: Exception) {
+            return
+        }
+
+        autoDropCount += value.count { it.isLetterOrDigit() }
 
         val threshold = alphabetCount.coerceIn(1, 10)
 
         if (autoDropCount >= threshold) {
-            val completedMessage = hiddenBuffer.toString()
-
-            hiddenBuffer.clear()
             autoDropCount = 0
-
-            if (completedMessage.isNotEmpty()) {
-                queueAutomaticSend(completedMessage)
-            }
+            queueAutomaticSend("SEND")
         }
     }
 
@@ -833,21 +787,9 @@ class QuickKeyboardService : InputMethodService() {
             return
         }
 
-        val connection = currentInputConnection ?: return
-        val message = pendingMessages.peekFirst() ?: return
+        if (currentInputConnection == null) return
 
         autoSendInProgress = true
-
-        try {
-            connection.commitText(message, 1)
-            pendingMessages.removeFirst()
-        } catch (_: Exception) {
-            autoSendInProgress = false
-
-            handler.removeCallbacks(queueRetryRunnable)
-            handler.postDelayed(queueRetryRunnable, 150L)
-            return
-        }
 
         val waitMs = if (speedBased) {
             delayMs.coerceAtLeast(0).toLong()
@@ -867,24 +809,6 @@ class QuickKeyboardService : InputMethodService() {
     private fun deleteCharacter() {
         if (stopped) return
 
-        if (autoDrop && hiddenBuffer.isNotEmpty()) {
-            val lastIndex = hiddenBuffer.offsetByCodePoints(
-                hiddenBuffer.length,
-                -1
-            )
-
-            val removed = hiddenBuffer.substring(lastIndex)
-
-            hiddenBuffer.delete(lastIndex, hiddenBuffer.length)
-
-            if (removed.any { !it.isWhitespace() }) {
-                autoDropCount =
-                    (autoDropCount - 1).coerceAtLeast(0)
-            }
-
-            return
-        }
-
         val connection = currentInputConnection ?: return
 
         try {
@@ -892,21 +816,17 @@ class QuickKeyboardService : InputMethodService() {
 
             if (!deleted) {
                 connection.sendKeyEvent(
-                    KeyEvent(
-                        KeyEvent.ACTION_DOWN,
-                        KeyEvent.KEYCODE_DEL
-                    )
+                    KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
                 )
-
                 connection.sendKeyEvent(
-                    KeyEvent(
-                        KeyEvent.ACTION_UP,
-                        KeyEvent.KEYCODE_DEL
-                    )
+                    KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)
                 )
             }
+
+            if (autoDropCount > 0) {
+                autoDropCount = (autoDropCount - 1).coerceAtLeast(0)
+            }
         } catch (_: Exception) {
-            // Input connection temporarily unavailable.
         }
     }
 
@@ -914,36 +834,6 @@ class QuickKeyboardService : InputMethodService() {
         if (stopped) return
 
         loadSettings()
-
-        if (autoDrop && hiddenBuffer.isNotEmpty()) {
-            val connection = currentInputConnection ?: return
-            val remainingText = hiddenBuffer.toString()
-
-            hiddenBuffer.clear()
-            autoDropCount = 0
-
-            try {
-                connection.commitText(remainingText, 1)
-            } catch (_: Exception) {
-                hiddenBuffer.append(remainingText)
-                autoDropCount = remainingText.count {
-                    !it.isWhitespace()
-                }
-                return
-            }
-
-            handler.post {
-                if (!stopped) {
-                    if (enterSend) {
-                        sendManualAction()
-                    } else {
-                        sendEnterKey()
-                    }
-                }
-            }
-
-            return
-        }
 
         if (enterSend) {
             sendManualAction()
@@ -957,20 +847,12 @@ class QuickKeyboardService : InputMethodService() {
 
         try {
             connection.sendKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_DOWN,
-                    KeyEvent.KEYCODE_ENTER
-                )
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
             )
-
             connection.sendKeyEvent(
-                KeyEvent(
-                    KeyEvent.ACTION_UP,
-                    KeyEvent.KEYCODE_ENTER
-                )
+                KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
             )
         } catch (_: Exception) {
-            // Input connection temporarily unavailable.
         }
     }
 
@@ -1017,9 +899,7 @@ class QuickKeyboardService : InputMethodService() {
                 onComplete(success)
             }
 
-            if (accepted) {
-                return
-            }
+            if (accepted) return
         }
 
         onComplete(service.clickVisibleSend())
@@ -1045,16 +925,10 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     private fun showToast(message: String) {
-        Toast.makeText(
-            this,
-            message,
-            Toast.LENGTH_SHORT
-        ).show()
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun dp(value: Int): Int {
-        return (
-            value * resources.displayMetrics.density
-        ).toInt()
+        return (value * resources.displayMetrics.density).toInt()
     }
 }
