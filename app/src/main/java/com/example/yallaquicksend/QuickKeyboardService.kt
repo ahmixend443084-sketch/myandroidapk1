@@ -83,18 +83,21 @@ class QuickKeyboardService : InputMethodService() {
 
             sendAutomaticAction { success ->
                 handler.post {
-                    autoSendInProgress = false
-
-                    if (stopped || !autoDrop) return@post
+                    if (stopped || !autoDrop) {
+                        autoSendInProgress = false
+                        return@post
+                    }
 
                     if (success) {
                         if (pendingMessages.isNotEmpty()) {
                             pendingMessages.removeFirst()
                         }
 
+                        autoSendInProgress = false
                         processDeferredText()
                         processAutoSendQueue()
                     } else {
+                        autoSendInProgress = false
                         pendingMessages.clear()
                         deferredText.clear()
                         autoDropCount = 0
@@ -236,7 +239,6 @@ class QuickKeyboardService : InputMethodService() {
 
         stopPendingActions()
         prefs.unregisterOnSharedPreferenceChangeListener(settingsListener)
-
         super.onDestroy()
     }
 
@@ -657,7 +659,6 @@ class QuickKeyboardService : InputMethodService() {
             text = label
             this.textSize = textSize
             isAllCaps = false
-
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             includeFontPadding = false
             gravity = Gravity.CENTER
@@ -747,8 +748,8 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     /**
-     * Har selected quantity par text commit karta hai.
-     * Send ke dauran aane wala text queue mein rakhta hai.
+     * Text ko pehle input mein commit karta hai.
+     * Send ke dauran aane wala text FIFO queue mein rehta hai.
      */
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
@@ -773,9 +774,7 @@ class QuickKeyboardService : InputMethodService() {
         if (!committed || !autoDrop) return
 
         val threshold = alphabetCount.coerceIn(1, 10)
-
-        val characterCount = value.count { it.isLetterOrDigit() }
-        autoDropCount += characterCount
+        autoDropCount += value.count { it.isLetterOrDigit() }
 
         while (autoDropCount >= threshold) {
             if (pendingMessages.size >= maxPendingAutoSends) {
@@ -826,24 +825,23 @@ class QuickKeyboardService : InputMethodService() {
 
         autoSendInProgress = true
 
+        // Finalize typed text before requesting Send.
         try {
             connection.finishComposingText()
         } catch (_: Exception) {
         }
 
-        val waitMs = if (speedBased) {
+        val configuredWait = if (speedBased) {
             delayMs.coerceAtLeast(0).toLong()
         } else {
             0L
         }
 
-        handler.removeCallbacks(autoSendRunnable)
+        // Avoid a same-frame race at zero delay.
+        val safeWait = maxOf(configuredWait, 16L)
 
-        if (waitMs == 0L) {
-            handler.post(autoSendRunnable)
-        } else {
-            handler.postDelayed(autoSendRunnable, waitMs)
-        }
+        handler.removeCallbacks(autoSendRunnable)
+        handler.postDelayed(autoSendRunnable, safeWait)
     }
 
     private fun deleteCharacter() {
