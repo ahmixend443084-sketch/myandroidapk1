@@ -48,7 +48,10 @@ class QuickKeyboardService : InputMethodService() {
 
     private val hiddenBuffer = StringBuilder()
     private val pendingMessages = ArrayDeque<String>()
+    private val deferredText = ArrayDeque<String>()
+
     private val maxPendingAutoSends = 20
+    private val maxDeferredTextItems = 500
 
     private var deletePressed = false
 
@@ -69,7 +72,11 @@ class QuickKeyboardService : InputMethodService() {
 
     private val autoSendRunnable = object : Runnable {
         override fun run() {
-            if (stopped || !autoDrop) {
+            if (
+                stopped ||
+                !autoDrop ||
+                pendingMessages.isEmpty()
+            ) {
                 autoSendInProgress = false
                 return
             }
@@ -84,9 +91,14 @@ class QuickKeyboardService : InputMethodService() {
                         if (pendingMessages.isNotEmpty()) {
                             pendingMessages.removeFirst()
                         }
+
+                        processDeferredText()
                         processAutoSendQueue()
                     } else {
                         pendingMessages.clear()
+                        deferredText.clear()
+                        autoDropCount = 0
+
                         showToast(
                             "Auto Send fail: Yalla screen aur Send position check karo"
                         )
@@ -245,8 +257,10 @@ class QuickKeyboardService : InputMethodService() {
     private fun stopAutoSendActions() {
         handler.removeCallbacks(autoSendRunnable)
         handler.removeCallbacks(queueRetryRunnable)
+
         autoSendInProgress = false
         pendingMessages.clear()
+        deferredText.clear()
     }
 
     private fun stopPendingActions() {
@@ -733,35 +747,56 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     /**
-     * Text ko foran input field mein show karta hai.
-     * Har alphabet ya digit threshold mein count hota hai.
+     * Har selected quantity par text commit karta hai.
+     * Send ke dauran aane wala text queue mein rakhta hai.
      */
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
-        val connection = currentInputConnection ?: return
-
-        if (!autoDrop) {
-            try {
-                connection.commitText(value, 1)
-            } catch (_: Exception) {
+        if (autoDrop && autoSendInProgress) {
+            if (deferredText.size < maxDeferredTextItems) {
+                deferredText.addLast(value)
+            } else {
+                showToast("FLASH: Text queue full")
             }
             return
         }
 
-        try {
-            if (!connection.commitText(value, 1)) return
+        val connection = currentInputConnection ?: return
+
+        val committed = try {
+            connection.commitText(value, 1)
         } catch (_: Exception) {
-            return
+            false
         }
 
-        autoDropCount += value.count { it.isLetterOrDigit() }
+        if (!committed || !autoDrop) return
 
         val threshold = alphabetCount.coerceIn(1, 10)
 
-        if (autoDropCount >= threshold) {
-            autoDropCount = 0
-            queueAutomaticSend("SEND")
+        val characterCount = value.count { it.isLetterOrDigit() }
+        autoDropCount += characterCount
+
+        while (autoDropCount >= threshold) {
+            if (pendingMessages.size >= maxPendingAutoSends) {
+                showToast("FLASH: Send queue full")
+                autoDropCount = 0
+                return
+            }
+
+            autoDropCount -= threshold
+            pendingMessages.addLast("SEND")
+        }
+
+        processAutoSendQueue()
+    }
+
+    private fun processDeferredText() {
+        if (stopped || !autoDrop || autoSendInProgress) return
+
+        while (deferredText.isNotEmpty() && !autoSendInProgress) {
+            val nextText = deferredText.removeFirst()
+            typeText(nextText)
         }
     }
 
@@ -787,9 +822,14 @@ class QuickKeyboardService : InputMethodService() {
             return
         }
 
-        if (currentInputConnection == null) return
+        val connection = currentInputConnection ?: return
 
         autoSendInProgress = true
+
+        try {
+            connection.finishComposingText()
+        } catch (_: Exception) {
+        }
 
         val waitMs = if (speedBased) {
             delayMs.coerceAtLeast(0).toLong()
