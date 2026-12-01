@@ -34,6 +34,7 @@ class QuickKeyboardService : InputMethodService() {
     private var autoDrop = false
     private var speedBased = true
     private var enterSend = true
+    private var turboMode = true
     private var stopped = true
 
     private var keyboardSize = 100
@@ -46,7 +47,6 @@ class QuickKeyboardService : InputMethodService() {
     private var autoDropCount = 0
     private var autoSendInProgress = false
 
-    private val hiddenBuffer = StringBuilder()
     private val pendingMessages = ArrayDeque<String>()
     private val deferredText = ArrayDeque<String>()
 
@@ -72,11 +72,7 @@ class QuickKeyboardService : InputMethodService() {
 
     private val autoSendRunnable = object : Runnable {
         override fun run() {
-            if (
-                stopped ||
-                !autoDrop ||
-                pendingMessages.isEmpty()
-            ) {
+            if (stopped || !autoDrop || pendingMessages.isEmpty()) {
                 autoSendInProgress = false
                 return
             }
@@ -143,7 +139,8 @@ class QuickKeyboardService : InputMethodService() {
                 key == "delay" ||
                 key == "alphabetCount" ||
                 key == "autoDropQuantity" ||
-                key == "uppercaseMode"
+                key == "uppercaseMode" ||
+                key == "turboMode"
             ) {
                 handler.post {
                     if (stopped) return@post
@@ -176,6 +173,7 @@ class QuickKeyboardService : InputMethodService() {
         autoDrop = prefs.getBoolean("autoDrop", false)
         speedBased = prefs.getBoolean("speedBased", true)
         enterSend = prefs.getBoolean("enterSend", true)
+        turboMode = prefs.getBoolean("turboMode", true)
 
         keyboardSize = prefs.getInt("keyboardSize", 100)
             .coerceIn(50, 200)
@@ -272,7 +270,6 @@ class QuickKeyboardService : InputMethodService() {
         stopAutoSendActions()
 
         autoDropCount = 0
-        hiddenBuffer.clear()
     }
 
     private fun buildKeyboard(): View {
@@ -349,6 +346,25 @@ class QuickKeyboardService : InputMethodService() {
         addToolbarButton(row, "123", numbersMode, 1f) {
             numbersMode = true
             renderKeys()
+        }
+
+        addToolbarButton(row, "⚡", turboMode, 0.8f) {
+            turboMode = !turboMode
+
+            prefs.edit()
+                .putBoolean("turboMode", turboMode)
+                .apply()
+
+            loadSettings()
+            renderKeys()
+
+            showToast(
+                if (turboMode) {
+                    "⚡ Turbo ON: extra delay band"
+                } else {
+                    "Turbo OFF: normal delay settings"
+                }
+            )
         }
 
         addToolbarButton(row, "😊", false, 0.8f) {
@@ -747,10 +763,6 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    /**
-     * Text ko pehle input mein commit karta hai.
-     * Send ke dauran aane wala text FIFO queue mein rehta hai.
-     */
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
@@ -825,19 +837,22 @@ class QuickKeyboardService : InputMethodService() {
 
         autoSendInProgress = true
 
-        // Finalize typed text before requesting Send.
+        // Text ko Send action se pehle finalize karo.
         try {
             connection.finishComposingText()
         } catch (_: Exception) {
         }
 
-        val configuredWait = if (speedBased) {
+        // Turbo ON: configured timer wait zero.
+        // Turbo OFF: purani speed/delay settings use hongi.
+        val configuredWait = if (turboMode) {
+            0L
+        } else if (speedBased) {
             delayMs.coerceAtLeast(0).toLong()
         } else {
             0L
         }
 
-        // 0 ms par extra 16 ms minimum wait nahi.
         handler.removeCallbacks(autoSendRunnable)
 
         if (configuredWait == 0L) {
