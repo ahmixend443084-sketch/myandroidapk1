@@ -837,11 +837,14 @@ class QuickKeyboardService : InputMethodService() {
             0L
         }
 
-        // Avoid a same-frame race at zero delay.
-        val safeWait = maxOf(configuredWait, 16L)
-
+        // 0 ms par extra 16 ms minimum wait nahi.
         handler.removeCallbacks(autoSendRunnable)
-        handler.postDelayed(autoSendRunnable, safeWait)
+
+        if (configuredWait == 0L) {
+            handler.post(autoSendRunnable)
+        } else {
+            handler.postDelayed(autoSendRunnable, configuredWait)
+        }
     }
 
     private fun deleteCharacter() {
