@@ -58,6 +58,10 @@ class QuickKeyboardService : InputMethodService() {
     private val deleteInitialDelay = 350L
     private val deleteRepeatDelay = 50L
 
+    // Safety interval is internal; it does not change the user's
+    // configured delay setting.
+    private val minimumCommitSettleMs = 50L
+
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
             if (stopped || !deletePressed) return
@@ -823,6 +827,9 @@ class QuickKeyboardService : InputMethodService() {
         processAutoSendQueue()
     }
 
+    // FIX: finish composing, then wait before the automatic Send.
+    // Even when the configured delay is 0 ms, the internal safety
+    // wait gives the target input field time to process committed text.
     private fun processAutoSendQueue() {
         if (
             stopped ||
@@ -837,14 +844,11 @@ class QuickKeyboardService : InputMethodService() {
 
         autoSendInProgress = true
 
-        // Text ko Send action se pehle finalize karo.
         try {
             connection.finishComposingText()
         } catch (_: Exception) {
         }
 
-        // Turbo ON: configured timer wait zero.
-        // Turbo OFF: purani speed/delay settings use hongi.
         val configuredWait = if (turboMode) {
             0L
         } else if (speedBased) {
@@ -853,13 +857,13 @@ class QuickKeyboardService : InputMethodService() {
             0L
         }
 
-        handler.removeCallbacks(autoSendRunnable)
+        val actualWait = maxOf(
+            configuredWait,
+            minimumCommitSettleMs
+        )
 
-        if (configuredWait == 0L) {
-            handler.post(autoSendRunnable)
-        } else {
-            handler.postDelayed(autoSendRunnable, configuredWait)
-        }
+        handler.removeCallbacks(autoSendRunnable)
+        handler.postDelayed(autoSendRunnable, actualWait)
     }
 
     private fun deleteCharacter() {
