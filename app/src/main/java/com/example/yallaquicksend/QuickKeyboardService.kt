@@ -58,7 +58,7 @@ class QuickKeyboardService : InputMethodService() {
     private val deleteInitialDelay = 50L
     private val deleteRepeatDelay = 50L
 
-    // Zero-delay mode: no extra internal waiting time.
+    // Zero additional internal waiting time.
     private val minimumCommitSettleMs = 0L
 
     private val deleteRepeatRunnable = object : Runnable {
@@ -271,7 +271,6 @@ class QuickKeyboardService : InputMethodService() {
         handler.removeCallbacks(deleteRepeatRunnable)
 
         stopAutoSendActions()
-
         autoDropCount = 0
     }
 
@@ -845,12 +844,12 @@ class QuickKeyboardService : InputMethodService() {
         } catch (_: Exception) {
         }
 
-        val configuredWait = if (turboMode) {
-            0L
-        } else if (speedBased) {
-            delayMs.coerceAtLeast(0).toLong()
-        } else {
-            0L
+        // Turbo ON: zero scheduled delay.
+        // Turbo OFF: use the configured delay when speed-based mode is ON.
+        val configuredWait = when {
+            turboMode -> 0L
+            speedBased -> delayMs.toLong()
+            else -> 0L
         }
 
         val actualWait = maxOf(
