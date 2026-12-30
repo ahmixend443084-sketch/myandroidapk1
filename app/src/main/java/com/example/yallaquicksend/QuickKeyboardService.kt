@@ -38,7 +38,7 @@ class QuickKeyboardService : InputMethodService() {
     private var stopped = true
 
     private var keyboardSize = 100
-    private var delayMs = 50
+    private var delayMs = 0
     private var alphabetCount = 3
 
     private lateinit var keyboardRoot: LinearLayout
@@ -58,9 +58,8 @@ class QuickKeyboardService : InputMethodService() {
     private val deleteInitialDelay = 350L
     private val deleteRepeatDelay = 50L
 
-    // Safety interval is internal; it does not change the user's
-    // configured delay setting.
-    private val minimumCommitSettleMs = 50L
+    // Zero-delay mode: no extra internal waiting time.
+    private val minimumCommitSettleMs = 0L
 
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
@@ -182,7 +181,7 @@ class QuickKeyboardService : InputMethodService() {
         keyboardSize = prefs.getInt("keyboardSize", 100)
             .coerceIn(50, 200)
 
-        delayMs = prefs.getInt("delay", 50)
+        delayMs = prefs.getInt("delay", 0)
             .coerceIn(0, 5000)
 
         alphabetCount = prefs.getInt(
@@ -364,9 +363,9 @@ class QuickKeyboardService : InputMethodService() {
 
             showToast(
                 if (turboMode) {
-                    "⚡ Turbo ON: extra delay band"
+                    "⚡ Turbo ON: zero delay"
                 } else {
-                    "Turbo OFF: normal delay settings"
+                    "Turbo OFF: configured delay"
                 }
             )
         }
@@ -827,9 +826,6 @@ class QuickKeyboardService : InputMethodService() {
         processAutoSendQueue()
     }
 
-    // FIX: finish composing, then wait before the automatic Send.
-    // Even when the configured delay is 0 ms, the internal safety
-    // wait gives the target input field time to process committed text.
     private fun processAutoSendQueue() {
         if (
             stopped ||
