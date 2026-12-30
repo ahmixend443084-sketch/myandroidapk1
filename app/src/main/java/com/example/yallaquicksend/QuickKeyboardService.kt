@@ -55,7 +55,7 @@ class QuickKeyboardService : InputMethodService() {
 
     private var deletePressed = false
 
-    private val deleteInitialDelay = 350L
+    private val deleteInitialDelay = 50L
     private val deleteRepeatDelay = 50L
 
     // Zero-delay mode: no extra internal waiting time.
