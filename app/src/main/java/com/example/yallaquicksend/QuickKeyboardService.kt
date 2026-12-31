@@ -64,6 +64,9 @@ class QuickKeyboardService : InputMethodService() {
     private val deleteRepeatDelay = 50L
     private val minimumCommitSettleMs = 0L
 
+    // Har separate drop ke darmiyan chhota gap.
+    private val duplicateInterSendDelayMs = 100L
+
     private val prefs: SharedPreferences by lazy {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
     }
@@ -293,6 +296,8 @@ class QuickKeyboardService : InputMethodService() {
         deletePressed = false
         handler.removeCallbacks(deleteRepeatRunnable)
 
+        handler.removeCallbacksAndMessages(null)
+
         stopAutoSendActions()
 
         duplicateQueue.clear()
@@ -388,7 +393,7 @@ class QuickKeyboardService : InputMethodService() {
 
             showToast(
                 if (turboMode) {
-                    "⚡ Turbo ON: zero delay"
+                    "⚡ Turbo ON"
                 } else {
                     "Turbo OFF: configured delay"
                 }
@@ -812,7 +817,7 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    // Har key press par settings reload nahi hotin.
+    // Quantity ke mutabiq har character ko separate queue mein rakhta hai.
     private fun typeKeyboardKey(value: String) {
         if (stopped || value.isEmpty()) return
 
@@ -839,6 +844,8 @@ class QuickKeyboardService : InputMethodService() {
         processDuplicateQueue()
     }
 
+    // Ek character commit, phir uska send action complete hone ka wait.
+    // Uske baad hi agla repeated character commit hota hai.
     private fun processDuplicateQueue() {
         if (
             stopped ||
@@ -883,24 +890,34 @@ class QuickKeyboardService : InputMethodService() {
             handler.post {
                 if (stopped) return@post
 
-                duplicateSendInProgress = false
-
                 if (success) {
                     if (duplicateQueue.isNotEmpty()) {
                         duplicateQueue.removeFirst()
                     }
 
                     if (duplicateQueue.isNotEmpty()) {
-                        processDuplicateQueue()
+                        handler.postDelayed(
+                            {
+                                if (!stopped) {
+                                    duplicateSendInProgress = false
+                                    processDuplicateQueue()
+                                }
+                            },
+                            duplicateInterSendDelayMs
+                        )
                     } else {
+                        duplicateSendInProgress = false
                         processDeferredText()
                         processAutoSendQueue()
                     }
                 } else {
+                    duplicateSendInProgress = false
                     duplicateQueue.clear()
+
                     showToast(
                         "Duplicate Fire fail: Yalla Send position check karo"
                     )
+
                     processDeferredText()
                     processAutoSendQueue()
                 }
