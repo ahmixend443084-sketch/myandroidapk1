@@ -40,8 +40,6 @@ class QuickKeyboardService : InputMethodService() {
     private var keyboardSize = 100
     private var delayMs = 0
     private var alphabetCount = 3
-
-    // Separate from Auto Drop After N Characters.
     private var duplicateFireCount = 1
 
     private lateinit var keyboardRoot: LinearLayout
@@ -52,9 +50,8 @@ class QuickKeyboardService : InputMethodService() {
 
     private val pendingMessages = ArrayDeque<String>()
     private val deferredText = ArrayDeque<String>()
-
-    // One entry represents one separate send.
     private val duplicateQueue = ArrayDeque<String>()
+
     private var duplicateSendInProgress = false
 
     private val maxPendingAutoSends = 20
@@ -65,9 +62,20 @@ class QuickKeyboardService : InputMethodService() {
 
     private val deleteInitialDelay = 50L
     private val deleteRepeatDelay = 50L
-
-    // No additional internal waiting time.
     private val minimumCommitSettleMs = 0L
+
+    private val prefs: SharedPreferences by lazy {
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+    }
+
+    private val surfaceColor = Color.rgb(248, 249, 253)
+    private val keyColor = Color.WHITE
+    private val functionColor = Color.rgb(229, 233, 243)
+    private val textColor = Color.rgb(32, 33, 38)
+    private val purpleColor = Color.rgb(111, 54, 220)
+    private val purpleLight = Color.rgb(239, 230, 255)
+    private val sendBlue = Color.rgb(30, 112, 242)
+    private val borderColor = Color.rgb(224, 228, 237)
 
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
@@ -129,34 +137,23 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    private val prefs: SharedPreferences by lazy {
-        getSharedPreferences("settings", Context.MODE_PRIVATE)
-    }
-
-    private val surfaceColor = Color.rgb(248, 249, 253)
-    private val keyColor = Color.WHITE
-    private val functionColor = Color.rgb(229, 233, 243)
-    private val textColor = Color.rgb(32, 33, 38)
-    private val purpleColor = Color.rgb(111, 54, 220)
-    private val purpleLight = Color.rgb(239, 230, 255)
-    private val sendBlue = Color.rgb(30, 112, 242)
-    private val borderColor = Color.rgb(224, 228, 237)
-
     private val settingsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
 
-            if (
-                key == "keyboardSize" ||
-                key == "autoDrop" ||
-                key == "speedBased" ||
-                key == "enterSend" ||
-                key == "delay" ||
-                key == "alphabetCount" ||
-                key == "autoDropQuantity" ||
-                key == "uppercaseMode" ||
-                key == "turboMode" ||
-                key == "duplicateFireCount"
-            ) {
+            val supportedKey = key in setOf(
+                "keyboardSize",
+                "autoDrop",
+                "speedBased",
+                "enterSend",
+                "delay",
+                "alphabetCount",
+                "autoDropQuantity",
+                "uppercaseMode",
+                "turboMode",
+                "duplicateFireCount"
+            )
+
+            if (supportedKey) {
                 handler.post {
                     if (stopped) return@post
 
@@ -167,7 +164,12 @@ class QuickKeyboardService : InputMethodService() {
                         stopAutoSendActions()
                     }
 
-                    if (::keyboardRoot.isInitialized) {
+                    val needsRedraw =
+                        key == "keyboardSize" ||
+                        key == "uppercaseMode" ||
+                        key == "turboMode"
+
+                    if (needsRedraw && ::keyboardRoot.isInitialized) {
                         renderKeys()
                     }
 
@@ -264,7 +266,6 @@ class QuickKeyboardService : InputMethodService() {
         super.onDestroy()
     }
 
-    // Voice text is inserted normally; Duplicate Fire does not expand it.
     fun typeVoiceText(value: String) {
         if (value.isEmpty()) return
 
@@ -661,7 +662,8 @@ class QuickKeyboardService : InputMethodService() {
                 else -> keyTextSize()
             }
 
-            val isFunction = key in listOf("SHIFT", "⌫", "?123", "SEND")
+            val isFunction =
+                key in listOf("SHIFT", "⌫", "?123", "SEND")
 
             row.addView(
                 makeButton(
@@ -673,7 +675,10 @@ class QuickKeyboardService : InputMethodService() {
                     if (customAction != null) {
                         customAction(key)
                     } else {
-                        if (key.length == 1 && key[0].isLetterOrDigit()) {
+                        if (
+                            key.length == 1 &&
+                            key[0].isLetterOrDigit()
+                        ) {
                             typeKeyboardKey(display)
                         } else {
                             typeText(display)
@@ -710,7 +715,10 @@ class QuickKeyboardService : InputMethodService() {
             text = label
             this.textSize = textSize
             isAllCaps = false
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.create(
+                "sans-serif-medium",
+                Typeface.NORMAL
+            )
             includeFontPadding = false
             gravity = Gravity.CENTER
             minWidth = 0
@@ -754,7 +762,9 @@ class QuickKeyboardService : InputMethodService() {
                         MotionEvent.ACTION_DOWN -> {
                             if (!stopped) {
                                 deletePressed = true
-                                handler.removeCallbacks(deleteRepeatRunnable)
+                                handler.removeCallbacks(
+                                    deleteRepeatRunnable
+                                )
                                 deleteCharacter()
                                 handler.postDelayed(
                                     deleteRepeatRunnable,
@@ -768,7 +778,9 @@ class QuickKeyboardService : InputMethodService() {
                         MotionEvent.ACTION_UP,
                         MotionEvent.ACTION_CANCEL -> {
                             deletePressed = false
-                            handler.removeCallbacks(deleteRepeatRunnable)
+                            handler.removeCallbacks(
+                                deleteRepeatRunnable
+                            )
                             view.isPressed = false
                             true
                         }
@@ -782,7 +794,9 @@ class QuickKeyboardService : InputMethodService() {
 
                             if (!inside && deletePressed) {
                                 deletePressed = false
-                                handler.removeCallbacks(deleteRepeatRunnable)
+                                handler.removeCallbacks(
+                                    deleteRepeatRunnable
+                                )
                             }
                             true
                         }
@@ -798,12 +812,9 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    // Duplicate only individual letter/digit key presses.
-    // A value of 1 preserves normal typing behavior.
+    // Har key press par settings reload nahi hotin.
     private fun typeKeyboardKey(value: String) {
         if (stopped || value.isEmpty()) return
-
-        loadSettings()
 
         val isSingleLetterOrDigit =
             value.length == 1 && value[0].isLetterOrDigit()
@@ -813,7 +824,10 @@ class QuickKeyboardService : InputMethodService() {
             return
         }
 
-        if (duplicateQueue.size + duplicateFireCount > maxDuplicateQueueItems) {
+        if (
+            duplicateQueue.size + duplicateFireCount >
+            maxDuplicateQueueItems
+        ) {
             showToast("FLASH: Duplicate queue full")
             return
         }
@@ -835,7 +849,6 @@ class QuickKeyboardService : InputMethodService() {
             return
         }
 
-        // Finish already queued Auto Drop sends first.
         if (autoDrop && pendingMessages.isNotEmpty()) {
             processAutoSendQueue()
             return
@@ -877,7 +890,6 @@ class QuickKeyboardService : InputMethodService() {
                         duplicateQueue.removeFirst()
                     }
 
-                    // The next copy is sent only after this send callback.
                     if (duplicateQueue.isNotEmpty()) {
                         processDuplicateQueue()
                     } else {
@@ -896,7 +908,6 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    // Duplicate Fire works independently of the Auto Drop toggle.
     private fun sendDuplicateAction(
         onComplete: (Boolean) -> Unit
     ) {
@@ -927,8 +938,10 @@ class QuickKeyboardService : InputMethodService() {
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
-        // Keep other text from being mixed into an active duplicate send.
-        if (duplicateSendInProgress || (autoDrop && autoSendInProgress)) {
+        if (
+            duplicateSendInProgress ||
+            (autoDrop && autoSendInProgress)
+        ) {
             if (deferredText.size < maxDeferredTextItems) {
                 deferredText.addLast(value)
             } else {
@@ -965,9 +978,16 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     private fun processDeferredText() {
-        if (stopped || duplicateSendInProgress || autoSendInProgress) return
+        if (
+            stopped ||
+            duplicateSendInProgress ||
+            autoSendInProgress
+        ) {
+            return
+        }
 
-        while (deferredText.isNotEmpty() &&
+        while (
+            deferredText.isNotEmpty() &&
             !duplicateSendInProgress &&
             !autoSendInProgress
         ) {
@@ -1008,8 +1028,6 @@ class QuickKeyboardService : InputMethodService() {
         } catch (_: Exception) {
         }
 
-        // Turbo ON means no scheduled delay.
-        // Turbo OFF uses the configured delay when speed-based mode is ON.
         val configuredWait = when {
             turboMode -> 0L
             speedBased -> delayMs.toLong()
@@ -1035,10 +1053,16 @@ class QuickKeyboardService : InputMethodService() {
 
             if (!deleted) {
                 connection.sendKeyEvent(
-                    KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+                    KeyEvent(
+                        KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_DEL
+                    )
                 )
                 connection.sendKeyEvent(
-                    KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)
+                    KeyEvent(
+                        KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_DEL
+                    )
                 )
             }
 
@@ -1066,10 +1090,16 @@ class QuickKeyboardService : InputMethodService() {
 
         try {
             connection.sendKeyEvent(
-                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+                KeyEvent(
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_ENTER
+                )
             )
             connection.sendKeyEvent(
-                KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
+                KeyEvent(
+                    KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_ENTER
+                )
             )
         } catch (_: Exception) {
         }
@@ -1148,6 +1178,8 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return (
+            value * resources.displayMetrics.density
+        ).toInt()
     }
 }
