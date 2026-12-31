@@ -41,6 +41,9 @@ class QuickKeyboardService : InputMethodService() {
     private var delayMs = 0
     private var alphabetCount = 3
 
+    // Separate from Auto Drop After N Characters.
+    private var duplicateFireCount = 1
+
     private lateinit var keyboardRoot: LinearLayout
     private var keyboardRows: LinearLayout? = null
 
@@ -50,15 +53,20 @@ class QuickKeyboardService : InputMethodService() {
     private val pendingMessages = ArrayDeque<String>()
     private val deferredText = ArrayDeque<String>()
 
+    // One entry represents one separate send.
+    private val duplicateQueue = ArrayDeque<String>()
+    private var duplicateSendInProgress = false
+
     private val maxPendingAutoSends = 20
     private val maxDeferredTextItems = 500
+    private val maxDuplicateQueueItems = 100
 
     private var deletePressed = false
 
     private val deleteInitialDelay = 50L
     private val deleteRepeatDelay = 50L
 
-    // Zero additional internal waiting time.
+    // No additional internal waiting time.
     private val minimumCommitSettleMs = 0L
 
     private val deleteRepeatRunnable = object : Runnable {
@@ -95,6 +103,7 @@ class QuickKeyboardService : InputMethodService() {
                         autoSendInProgress = false
                         processDeferredText()
                         processAutoSendQueue()
+                        processDuplicateQueue()
                     } else {
                         autoSendInProgress = false
                         pendingMessages.clear()
@@ -104,6 +113,8 @@ class QuickKeyboardService : InputMethodService() {
                         showToast(
                             "Auto Send fail: Yalla screen aur Send position check karo"
                         )
+
+                        processDuplicateQueue()
                     }
                 }
             }
@@ -143,7 +154,8 @@ class QuickKeyboardService : InputMethodService() {
                 key == "alphabetCount" ||
                 key == "autoDropQuantity" ||
                 key == "uppercaseMode" ||
-                key == "turboMode"
+                key == "turboMode" ||
+                key == "duplicateFireCount"
             ) {
                 handler.post {
                     if (stopped) return@post
@@ -162,6 +174,8 @@ class QuickKeyboardService : InputMethodService() {
                     if (autoDrop) {
                         processAutoSendQueue()
                     }
+
+                    processDuplicateQueue()
                 }
             }
         }
@@ -188,6 +202,11 @@ class QuickKeyboardService : InputMethodService() {
             "alphabetCount",
             prefs.getInt("autoDropQuantity", 3)
         ).coerceIn(1, 10)
+
+        duplicateFireCount = prefs.getInt(
+            "duplicateFireCount",
+            1
+        ).coerceIn(1, 5)
 
         uppercaseMode = prefs.getBoolean("uppercaseMode", false)
     }
@@ -217,6 +236,8 @@ class QuickKeyboardService : InputMethodService() {
             if (!stopped && autoDrop) {
                 processAutoSendQueue()
             }
+
+            processDuplicateQueue()
         }
     }
 
@@ -243,6 +264,7 @@ class QuickKeyboardService : InputMethodService() {
         super.onDestroy()
     }
 
+    // Voice text is inserted normally; Duplicate Fire does not expand it.
     fun typeVoiceText(value: String) {
         if (value.isEmpty()) return
 
@@ -271,6 +293,9 @@ class QuickKeyboardService : InputMethodService() {
         handler.removeCallbacks(deleteRepeatRunnable)
 
         stopAutoSendActions()
+
+        duplicateQueue.clear()
+        duplicateSendInProgress = false
         autoDropCount = 0
     }
 
@@ -448,7 +473,7 @@ class QuickKeyboardService : InputMethodService() {
 
                 "⌫" -> deleteCharacter()
 
-                else -> typeText(
+                else -> typeKeyboardKey(
                     if (uppercaseMode) key.uppercase() else key
                 )
             }
@@ -516,7 +541,11 @@ class QuickKeyboardService : InputMethodService() {
             listOf(",", "0", ".")
         ).forEach { keys ->
             addKeyRow(grid, keys) { key ->
-                typeText(key)
+                if (key.length == 1 && key[0].isDigit()) {
+                    typeKeyboardKey(key)
+                } else {
+                    typeText(key)
+                }
             }
         }
 
@@ -644,7 +673,11 @@ class QuickKeyboardService : InputMethodService() {
                     if (customAction != null) {
                         customAction(key)
                     } else {
-                        typeText(display)
+                        if (key.length == 1 && key[0].isLetterOrDigit()) {
+                            typeKeyboardKey(display)
+                        } else {
+                            typeText(display)
+                        }
                     }
                 },
                 LinearLayout.LayoutParams(
@@ -765,10 +798,137 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
+    // Duplicate only individual letter/digit key presses.
+    // A value of 1 preserves normal typing behavior.
+    private fun typeKeyboardKey(value: String) {
+        if (stopped || value.isEmpty()) return
+
+        loadSettings()
+
+        val isSingleLetterOrDigit =
+            value.length == 1 && value[0].isLetterOrDigit()
+
+        if (!isSingleLetterOrDigit || duplicateFireCount <= 1) {
+            typeText(value)
+            return
+        }
+
+        if (duplicateQueue.size + duplicateFireCount > maxDuplicateQueueItems) {
+            showToast("FLASH: Duplicate queue full")
+            return
+        }
+
+        repeat(duplicateFireCount) {
+            duplicateQueue.addLast(value)
+        }
+
+        processDuplicateQueue()
+    }
+
+    private fun processDuplicateQueue() {
+        if (
+            stopped ||
+            duplicateSendInProgress ||
+            autoSendInProgress ||
+            duplicateQueue.isEmpty()
+        ) {
+            return
+        }
+
+        // Finish already queued Auto Drop sends first.
+        if (autoDrop && pendingMessages.isNotEmpty()) {
+            processAutoSendQueue()
+            return
+        }
+
+        val connection = currentInputConnection ?: return
+        val nextText = duplicateQueue.peekFirst() ?: return
+
+        duplicateSendInProgress = true
+
+        val committed = try {
+            connection.commitText(nextText, 1)
+        } catch (_: Exception) {
+            false
+        }
+
+        if (!committed) {
+            duplicateSendInProgress = false
+            duplicateQueue.clear()
+            showToast("FLASH: Text commit fail")
+            processDeferredText()
+            processAutoSendQueue()
+            return
+        }
+
+        try {
+            connection.finishComposingText()
+        } catch (_: Exception) {
+        }
+
+        sendDuplicateAction { success ->
+            handler.post {
+                if (stopped) return@post
+
+                duplicateSendInProgress = false
+
+                if (success) {
+                    if (duplicateQueue.isNotEmpty()) {
+                        duplicateQueue.removeFirst()
+                    }
+
+                    // The next copy is sent only after this send callback.
+                    if (duplicateQueue.isNotEmpty()) {
+                        processDuplicateQueue()
+                    } else {
+                        processDeferredText()
+                        processAutoSendQueue()
+                    }
+                } else {
+                    duplicateQueue.clear()
+                    showToast(
+                        "Duplicate Fire fail: Yalla Send position check karo"
+                    )
+                    processDeferredText()
+                    processAutoSendQueue()
+                }
+            }
+        }
+    }
+
+    // Duplicate Fire works independently of the Auto Drop toggle.
+    private fun sendDuplicateAction(
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (stopped) {
+            onComplete(false)
+            return
+        }
+
+        val service = YallaAccessibilityService.instance
+
+        if (service == null) {
+            showToast("FLASH: Accessibility Service ON karo")
+            onComplete(false)
+            return
+        }
+
+        if (service.hasSavedSendPosition()) {
+            val accepted = service.tapSavedSendPosition { success ->
+                onComplete(success)
+            }
+
+            if (accepted) return
+        }
+
+        onComplete(service.clickVisibleSend())
+    }
+
     private fun typeText(value: String) {
         if (stopped || value.isEmpty()) return
 
-        if (autoDrop && autoSendInProgress) {
+        // Keep other text from being mixed into an active duplicate send.
+        if (duplicateSendInProgress || (autoDrop && autoSendInProgress)) {
             if (deferredText.size < maxDeferredTextItems) {
                 deferredText.addLast(value)
             } else {
@@ -805,9 +965,12 @@ class QuickKeyboardService : InputMethodService() {
     }
 
     private fun processDeferredText() {
-        if (stopped || !autoDrop || autoSendInProgress) return
+        if (stopped || duplicateSendInProgress || autoSendInProgress) return
 
-        while (deferredText.isNotEmpty() && !autoSendInProgress) {
+        while (deferredText.isNotEmpty() &&
+            !duplicateSendInProgress &&
+            !autoSendInProgress
+        ) {
             val nextText = deferredText.removeFirst()
             typeText(nextText)
         }
@@ -830,6 +993,7 @@ class QuickKeyboardService : InputMethodService() {
             stopped ||
             !autoDrop ||
             autoSendInProgress ||
+            duplicateSendInProgress ||
             pendingMessages.isEmpty()
         ) {
             return
@@ -844,8 +1008,8 @@ class QuickKeyboardService : InputMethodService() {
         } catch (_: Exception) {
         }
 
-        // Turbo ON: zero scheduled delay.
-        // Turbo OFF: use the configured delay when speed-based mode is ON.
+        // Turbo ON means no scheduled delay.
+        // Turbo OFF uses the configured delay when speed-based mode is ON.
         val configuredWait = when {
             turboMode -> 0L
             speedBased -> delayMs.toLong()
