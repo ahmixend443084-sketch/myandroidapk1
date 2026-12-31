@@ -47,23 +47,25 @@ class QuickKeyboardService : InputMethodService() {
 
     private var autoDropCount = 0
     private var autoSendInProgress = false
+    private var autoSendGeneration = 0
+    private var autoSendRetries = 0
 
     private val pendingMessages = ArrayDeque<String>()
     private val deferredText = ArrayDeque<String>()
     private val duplicateQueue = ArrayDeque<String>()
 
     private var duplicateSendInProgress = false
+    private var deletePressed = false
 
     private val maxPendingAutoSends = 20
     private val maxDeferredTextItems = 500
     private val maxDuplicateQueueItems = 100
+    private val maxAutoSendRetries = 2
 
-    private var deletePressed = false
-
-    private val deleteInitialDelay = 50L
+    private val deleteInitialDelay = 350L
     private val deleteRepeatDelay = 50L
-    private val minimumCommitSettleMs = 0L
     private val duplicateInterSendDelayMs = 100L
+    private val autoSendCallbackTimeoutMs = 1800L
 
     private val prefs: SharedPreferences by lazy {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -77,6 +79,21 @@ class QuickKeyboardService : InputMethodService() {
     private val purpleLight = Color.rgb(239, 230, 255)
     private val sendBlue = Color.rgb(30, 112, 242)
     private val borderColor = Color.rgb(224, 228, 237)
+
+    private val autoSendWatchdog = Runnable {
+        if (autoSendInProgress && !stopped) {
+            // Callback nahi aaya: busy state ko permanently stuck na rehne do.
+            // Timeout par automatic repeat nahi karte, warna double send ho sakta hai.
+            autoSendInProgress = false
+            autoSendGeneration++
+            autoSendRetries = 0
+
+            showToast("FLASH: Send confirmation timeout. Yalla check karo")
+            processDeferredText()
+            processDuplicateQueue()
+            processAutoSendQueue()
+        }
+    }
 
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
@@ -95,8 +112,14 @@ class QuickKeyboardService : InputMethodService() {
                 return
             }
 
+            val generation = autoSendGeneration
+
             sendAutomaticAction { success ->
                 handler.post {
+                    if (generation != autoSendGeneration) return@post
+
+                    handler.removeCallbacks(autoSendWatchdog)
+
                     if (stopped || !autoDrop) {
                         autoSendInProgress = false
                         return@post
@@ -107,24 +130,47 @@ class QuickKeyboardService : InputMethodService() {
                             pendingMessages.removeFirst()
                         }
 
+                        autoSendRetries = 0
                         autoSendInProgress = false
+
                         processDeferredText()
-                        processAutoSendQueue()
                         processDuplicateQueue()
+                        processAutoSendQueue()
                     } else {
                         autoSendInProgress = false
-                        pendingMessages.clear()
-                        deferredText.clear()
-                        autoDropCount = 0
 
-                        showToast(
-                            "Auto Send fail: Yalla screen aur Send position check karo"
-                        )
+                        if (autoSendRetries < maxAutoSendRetries) {
+                            autoSendRetries++
 
-                        processDuplicateQueue()
+                            // Gesture reject/cancel par limited retry.
+                            // Pehle retry se pehle short wait.
+                            handler.postDelayed({
+                                if (!stopped && autoDrop) {
+                                    processAutoSendQueue()
+                                }
+                            }, 250L)
+                        } else {
+                            autoSendRetries = 0
+                            pendingMessages.clear()
+                            autoDropCount = 0
+
+                            showToast(
+                                "Auto Send fail: Yalla screen aur Send position check karo"
+                            )
+
+                            processDeferredText()
+                            processDuplicateQueue()
+                        }
                     }
                 }
             }
+
+            // Missing callback ko detect karo.
+            handler.removeCallbacks(autoSendWatchdog)
+            handler.postDelayed(
+                autoSendWatchdog,
+                autoSendCallbackTimeoutMs
+            )
         }
     }
 
@@ -198,7 +244,9 @@ class QuickKeyboardService : InputMethodService() {
             prefs.getInt("autoDropQuantity", 3)
         ).coerceIn(1, 10)
 
-        duplicateFireCount = prefs.getInt("duplicateFireCount", 1).coerceIn(1, 5)
+        duplicateFireCount =
+            prefs.getInt("duplicateFireCount", 1).coerceIn(1, 5)
+
         uppercaseMode = prefs.getBoolean("uppercaseMode", false)
     }
 
@@ -251,10 +299,14 @@ class QuickKeyboardService : InputMethodService() {
 
     private fun stopAutoSendActions() {
         handler.removeCallbacks(autoSendRunnable)
+        handler.removeCallbacks(autoSendWatchdog)
         handler.removeCallbacks(queueRetryRunnable)
+        autoSendGeneration++
         autoSendInProgress = false
+        autoSendRetries = 0
         pendingMessages.clear()
         deferredText.clear()
+        autoDropCount = 0
     }
 
     private fun stopPendingActions() {
@@ -264,7 +316,6 @@ class QuickKeyboardService : InputMethodService() {
         stopAutoSendActions()
         duplicateQueue.clear()
         duplicateSendInProgress = false
-        autoDropCount = 0
     }
 
     private fun buildKeyboard(): View {
@@ -659,8 +710,6 @@ class QuickKeyboardService : InputMethodService() {
         }
     }
 
-    // Har typed letter/digit ki alag copy queue hoti hai.
-    // Pehli copy bina space; doosri se har copy mein ek extra leading space.
     private fun typeKeyboardKey(value: String) {
         if (stopped || value.isEmpty()) return
 
@@ -684,7 +733,6 @@ class QuickKeyboardService : InputMethodService() {
         processDuplicateQueue()
     }
 
-    // Ek queue item commit karke send complete hone ka wait karta hai.
     private fun processDuplicateQueue() {
         if (
             stopped ||
@@ -800,8 +848,9 @@ class QuickKeyboardService : InputMethodService() {
 
         if (!committed || !autoDrop) return
 
-        val threshold = alphabetCount.coerceIn(1, 10)
         autoDropCount += value.count { it.isLetterOrDigit() }
+
+        val threshold = alphabetCount.coerceIn(1, 10)
 
         while (autoDropCount >= threshold) {
             if (pendingMessages.size >= maxPendingAutoSends) {
@@ -851,11 +900,13 @@ class QuickKeyboardService : InputMethodService() {
             pendingMessages.isEmpty()
         ) return
 
-        val connection = currentInputConnection ?: return
+        if (currentInputConnection == null) return
+
         autoSendInProgress = true
+        autoSendGeneration++
 
         try {
-            connection.finishComposingText()
+            currentInputConnection?.finishComposingText()
         } catch (_: Exception) {
         }
 
@@ -865,10 +916,10 @@ class QuickKeyboardService : InputMethodService() {
             else -> 0L
         }
 
-        val actualWait = maxOf(configuredWait, minimumCommitSettleMs)
-
         handler.removeCallbacks(autoSendRunnable)
-        handler.postDelayed(autoSendRunnable, actualWait)
+        handler.removeCallbacks(autoSendWatchdog)
+
+        handler.postDelayed(autoSendRunnable, configuredWait)
     }
 
     private fun deleteCharacter() {
