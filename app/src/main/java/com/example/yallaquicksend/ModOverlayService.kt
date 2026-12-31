@@ -131,16 +131,12 @@ class ModOverlayService : Service() {
                         if (keyboard != null) {
                             keyboard.insertVoiceText(recognizedText)
                         } else {
-                            toast(
-                                "Yalla chat mein FLASH keyboard select karo"
-                            )
+                            toast("Yalla chat mein FLASH keyboard select karo")
                         }
                     }
                 },
                 onStatusChanged = { status ->
-                    if (status.isNotBlank()) {
-                        toast(status)
-                    }
+                    if (status.isNotBlank()) toast(status)
                 }
             )
 
@@ -156,7 +152,6 @@ class ModOverlayService : Service() {
 
             hostVoiceService = voice
             voice.start()
-
             toast("Host Voice Typing ON")
         } catch (_: SecurityException) {
             hostVoiceService = null
@@ -179,9 +174,7 @@ class ModOverlayService : Service() {
 
         hostVoiceService = null
 
-        if (showMessage) {
-            toast("Host Voice Typing OFF")
-        }
+        if (showMessage) toast("Host Voice Typing OFF")
     }
 
     private fun setHostVoiceTyping(enabled: Boolean) {
@@ -246,11 +239,8 @@ class ModOverlayService : Service() {
                 packageName
             )
 
-            if (logoId != 0) {
-                setImageResource(logoId)
-            } else {
-                setImageDrawable(null)
-            }
+            if (logoId != 0) setImageResource(logoId)
+            else setImageDrawable(null)
         }
     }
 
@@ -287,10 +277,7 @@ class ModOverlayService : Service() {
         brand.addView(TextView(this).apply {
             text = "FLASH 🌙"
             textSize = 17f
-            typeface = Typeface.create(
-                "sans-serif-black",
-                Typeface.BOLD
-            )
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             setTextColor(lightPurple)
         })
 
@@ -300,19 +287,14 @@ class ModOverlayService : Service() {
             setTextColor(muted)
         })
 
-        header.addView(
-            brand,
-            LinearLayout.LayoutParams(0, dp(40), 1f)
-        )
+        header.addView(brand, LinearLayout.LayoutParams(0, dp(40), 1f))
 
         header.addView(panelButton("⚙", 15f) {
             settingsVisible = !settingsVisible
             renderPanel()
         })
 
-        header.addView(panelButton("—", 15f) {
-            hidePanel()
-        })
+        header.addView(panelButton("—", 15f) { hidePanel() })
 
         header.addView(panelButton("×", 17f) {
             prefs.edit().putBoolean("panelEnabled", false).apply()
@@ -375,6 +357,16 @@ class ModOverlayService : Service() {
         prefs.edit()
             .putInt("alphabetCount", safeCount)
             .putInt("autoDropQuantity", safeCount)
+            .apply()
+    }
+
+    private fun getDuplicateFireCount(): Int {
+        return prefs.getInt("duplicateFireCount", 1).coerceIn(1, 5)
+    }
+
+    private fun saveDuplicateFireCount(count: Int) {
+        prefs.edit()
+            .putInt("duplicateFireCount", count.coerceIn(1, 5))
             .apply()
     }
 
@@ -443,19 +435,48 @@ class ModOverlayService : Service() {
 
         content.addView(countRow)
 
-        addToggle(
-            content,
-            "🎙 Host Voice Typing",
-            "hostVoiceTyping",
-            false
-        )
-
-        val keyboardSize = prefs.getInt("keyboardSize", 100)
-            .coerceIn(50, 200)
+        // Duplicate Fire: separate setting, 1 to 5.
+        val duplicateFire = getDuplicateFireCount()
 
         content.addView(
-            panelLabel("⌨  Keyboard Size: $keyboardSize%")
+            panelLabel("⚡ Duplicate Fire: $duplicateFire")
         )
+
+        val fireRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        fireRow.addView(
+            panelButton("−", 16f) {
+                saveDuplicateFireCount(getDuplicateFireCount() - 1)
+                renderPanel()
+            },
+            equalParams()
+        )
+
+        fireRow.addView(
+            panelButton("$duplicateFire / 5", 12f, true) {
+                toast("Duplicate Fire: $duplicateFire")
+            },
+            equalParams()
+        )
+
+        fireRow.addView(
+            panelButton("+", 16f) {
+                saveDuplicateFireCount(getDuplicateFireCount() + 1)
+                renderPanel()
+            },
+            equalParams()
+        )
+
+        content.addView(fireRow)
+
+        addToggle(content, "🎙 Host Voice Typing", "hostVoiceTyping", false)
+
+        val keyboardSize = prefs.getInt("keyboardSize", 100).coerceIn(50, 200)
+
+        content.addView(panelLabel("⌨  Keyboard Size: $keyboardSize%"))
 
         val resizeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -463,10 +484,8 @@ class ModOverlayService : Service() {
 
         resizeRow.addView(
             panelButton("−10%", 11f) {
-                val next = (
-                    prefs.getInt("keyboardSize", 100) - 10
-                ).coerceAtLeast(50)
-
+                val next = (prefs.getInt("keyboardSize", 100) - 10)
+                    .coerceAtLeast(50)
                 prefs.edit().putInt("keyboardSize", next).apply()
                 renderPanel()
                 toast("Keyboard size: $next%")
@@ -485,10 +504,8 @@ class ModOverlayService : Service() {
 
         resizeRow.addView(
             panelButton("+10%", 11f) {
-                val next = (
-                    prefs.getInt("keyboardSize", 100) + 10
-                ).coerceAtMost(200)
-
+                val next = (prefs.getInt("keyboardSize", 100) + 10)
+                    .coerceAtMost(200)
                 prefs.edit().putInt("keyboardSize", next).apply()
                 renderPanel()
                 toast("Keyboard size: $next%")
@@ -500,11 +517,9 @@ class ModOverlayService : Service() {
 
         addToggle(content, "Speed Based", "speedBased", true)
 
-        val delay = prefs.getInt("delay", 50).coerceIn(0, 5000)
+        val delay = prefs.getInt("delay", 0).coerceIn(0, 5000)
 
-        content.addView(
-            panelLabel("◷  Auto Drop Delay: $delay ms")
-        )
+        content.addView(panelLabel("◷  Auto Drop Delay: $delay ms"))
 
         val delayRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -512,10 +527,7 @@ class ModOverlayService : Service() {
 
         delayRow.addView(
             panelButton("−100 ms", 11f) {
-                val next = (
-                    prefs.getInt("delay", 50) - 100
-                ).coerceIn(0, 5000)
-
+                val next = (prefs.getInt("delay", 0) - 100).coerceIn(0, 5000)
                 prefs.edit().putInt("delay", next).apply()
                 renderPanel()
             },
@@ -524,10 +536,7 @@ class ModOverlayService : Service() {
 
         delayRow.addView(
             panelButton("+100 ms", 11f) {
-                val next = (
-                    prefs.getInt("delay", 50) + 100
-                ).coerceIn(0, 5000)
-
+                val next = (prefs.getInt("delay", 0) + 100).coerceIn(0, 5000)
                 prefs.edit().putInt("delay", next).apply()
                 renderPanel()
             },
@@ -562,20 +571,12 @@ class ModOverlayService : Service() {
             }
         )
 
-        content.addView(
-            panelLabel("⚙  FLASH SETTINGS", lightPurple)
-        )
+        content.addView(panelLabel("⚙  FLASH SETTINGS", lightPurple))
 
         addToggle(content, "Enter key sends message", "enterSend", true)
         addToggle(content, "Speed Based", "speedBased", true)
         addToggle(content, "Auto Drop", "autoDrop", false)
-
-        addToggle(
-            content,
-            "🎙 Host Voice Typing",
-            "hostVoiceTyping",
-            false
-        )
+        addToggle(content, "🎙 Host Voice Typing", "hostVoiceTyping", false)
 
         content.addView(
             panelButton("BACK TO PANEL", 12f, true) {
@@ -605,17 +606,12 @@ class ModOverlayService : Service() {
         val enabled = prefs.getBoolean(key, defaultValue)
 
         row.addView(
-            panelButton(
-                if (enabled) "ON" else "OFF",
-                11f,
-                enabled
-            ) {
+            panelButton(if (enabled) "ON" else "OFF", 11f, enabled) {
                 val next = !prefs.getBoolean(key, defaultValue)
 
                 when (key) {
                     "autoDrop" -> setAutoDrop(next)
                     "hostVoiceTyping" -> setHostVoiceTyping(next)
-
                     else -> {
                         prefs.edit().putBoolean(key, next).apply()
                         renderPanel()
@@ -629,7 +625,6 @@ class ModOverlayService : Service() {
 
     private fun setAutoDrop(enabled: Boolean) {
         prefs.edit().putBoolean("autoDrop", enabled).apply()
-
         toast(if (enabled) "Auto Drop ON" else "Auto Drop OFF")
         renderPanel()
     }
@@ -701,9 +696,7 @@ class ModOverlayService : Service() {
                     val dx = (event.rawX - downRawX).toInt()
                     val dy = (event.rawY - downRawY).toInt()
 
-                    if (abs(dx) > dp(2) || abs(dy) > dp(2)) {
-                        moved = true
-                    }
+                    if (abs(dx) > dp(2) || abs(dy) > dp(2)) moved = true
 
                     if (moved) {
                         params.x = (startX + dx).coerceIn(
@@ -711,7 +704,7 @@ class ModOverlayService : Service() {
                             (screenWidth - markerSize).coerceAtLeast(0)
                         )
 
-                        params.y = (startY + dy).toInt().coerceIn(
+                        params.y = (startY + dy).coerceIn(
                             0,
                             (screenHeight - markerSize).coerceAtLeast(0)
                         )
@@ -721,7 +714,6 @@ class ModOverlayService : Service() {
                         } catch (_: Exception) {
                         }
                     }
-
                     true
                 }
 
@@ -835,9 +827,7 @@ class ModOverlayService : Service() {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
 
-                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) {
-                        dragged = true
-                    }
+                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) dragged = true
 
                     if (dragged) {
                         params.x = (startX + dx).coerceIn(
@@ -855,7 +845,6 @@ class ModOverlayService : Service() {
                         } catch (_: Exception) {
                         }
                     }
-
                     true
                 }
 
@@ -863,11 +852,7 @@ class ModOverlayService : Service() {
                     if (dragged) {
                         params.x = if (
                             params.x + view.width / 2 < screenWidth / 2
-                        ) {
-                            0
-                        } else {
-                            (screenWidth - view.width).coerceAtLeast(0)
-                        }
+                        ) 0 else (screenWidth - view.width).coerceAtLeast(0)
 
                         prefs.edit()
                             .putInt("tabX", params.x)
@@ -881,7 +866,6 @@ class ModOverlayService : Service() {
                     } else {
                         showMainPanel()
                     }
-
                     true
                 }
 
@@ -929,11 +913,7 @@ class ModOverlayService : Service() {
             minimumHeight = 0
             setPadding(dp(4), dp(3), dp(4), dp(3))
 
-            background = rounded(
-                if (highlighted) purple else card,
-                10
-            )
-
+            background = rounded(if (highlighted) purple else card, 10)
             stateListAnimator = null
             setOnClickListener { action() }
         }
@@ -983,9 +963,7 @@ class ModOverlayService : Service() {
         val view = panelView ?: return
 
         try {
-            if (::windowManager.isInitialized) {
-                windowManager.removeView(view)
-            }
+            if (::windowManager.isInitialized) windowManager.removeView(view)
         } catch (_: Exception) {
         }
 
@@ -997,9 +975,7 @@ class ModOverlayService : Service() {
         val view = tabView ?: return
 
         try {
-            if (::windowManager.isInitialized) {
-                windowManager.removeView(view)
-            }
+            if (::windowManager.isInitialized) windowManager.removeView(view)
         } catch (_: Exception) {
         }
 
@@ -1011,9 +987,7 @@ class ModOverlayService : Service() {
         val view = markerView ?: return
 
         try {
-            if (::windowManager.isInitialized) {
-                windowManager.removeView(view)
-            }
+            if (::windowManager.isInitialized) windowManager.removeView(view)
         } catch (_: Exception) {
         }
 
@@ -1023,7 +997,6 @@ class ModOverlayService : Service() {
 
     override fun onDestroy() {
         stopHostVoiceTyping(showMessage = false)
-
         removePanelOnly()
         removeTabOnly()
         removeMarkerOnly()
