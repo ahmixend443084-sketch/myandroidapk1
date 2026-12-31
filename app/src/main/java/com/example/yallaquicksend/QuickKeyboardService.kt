@@ -64,7 +64,13 @@ class QuickKeyboardService : InputMethodService() {
 
     private val deleteInitialDelay = 350L
     private val deleteRepeatDelay = 50L
-    private val duplicateInterSendDelayMs = 100L
+
+    // Har Fire ke darmiyan gap.
+    private val duplicateInterSendDelayMs = 450L
+
+    // Auto Drop sends ke darmiyan bhi gap.
+    private val autoSendInterSendDelayMs = 450L
+
     private val autoSendCallbackTimeoutMs = 1800L
 
     private val prefs: SharedPreferences by lazy {
@@ -82,23 +88,23 @@ class QuickKeyboardService : InputMethodService() {
 
     private val autoSendWatchdog = Runnable {
         if (autoSendInProgress && !stopped) {
-            // Callback nahi aaya: busy state ko permanently stuck na rehne do.
-            // Timeout par automatic repeat nahi karte, warna double send ho sakta hai.
             autoSendInProgress = false
             autoSendGeneration++
             autoSendRetries = 0
 
             showToast("FLASH: Send confirmation timeout. Yalla check karo")
-            processDeferredText()
-            processDuplicateQueue()
-            processAutoSendQueue()
+
+            // Timeout par dobara foran send nahi karna.
+            // Pehle se accepted tap dobara chalane se duplicate ho sakta hai.
         }
     }
 
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
             if (stopped || !deletePressed) return
+
             deleteCharacter()
+
             if (!stopped && deletePressed) {
                 handler.postDelayed(this, deleteRepeatDelay)
             }
@@ -133,39 +139,41 @@ class QuickKeyboardService : InputMethodService() {
                         autoSendRetries = 0
                         autoSendInProgress = false
 
+                        // Agla text pehle send ke baad hi process hoga.
                         processDeferredText()
-                        processDuplicateQueue()
-                        processAutoSendQueue()
+
+                        if (duplicateQueue.isNotEmpty()) {
+                            processDuplicateQueue()
+                        } else if (pendingMessages.isNotEmpty()) {
+                            handler.removeCallbacks(queueRetryRunnable)
+                            handler.postDelayed(
+                                queueRetryRunnable,
+                                autoSendInterSendDelayMs
+                            )
+                        }
                     } else {
                         autoSendInProgress = false
 
                         if (autoSendRetries < maxAutoSendRetries) {
                             autoSendRetries++
 
-                            // Gesture reject/cancel par limited retry.
-                            // Pehle retry se pehle short wait.
                             handler.postDelayed({
                                 if (!stopped && autoDrop) {
                                     processAutoSendQueue()
                                 }
-                            }, 250L)
+                            }, 450L)
                         } else {
                             autoSendRetries = 0
-                            pendingMessages.clear()
-                            autoDropCount = 0
 
+                            // Queue ko khamoshi se clear nahi karte.
                             showToast(
                                 "Auto Send fail: Yalla screen aur Send position check karo"
                             )
-
-                            processDeferredText()
-                            processDuplicateQueue()
                         }
                     }
                 }
             }
 
-            // Missing callback ko detect karo.
             handler.removeCallbacks(autoSendWatchdog)
             handler.postDelayed(
                 autoSendWatchdog,
@@ -288,6 +296,7 @@ class QuickKeyboardService : InputMethodService() {
 
     fun typeVoiceText(value: String) {
         if (value.isEmpty()) return
+
         handler.post {
             if (!stopped && instance === this) typeText(value)
         }
@@ -301,6 +310,7 @@ class QuickKeyboardService : InputMethodService() {
         handler.removeCallbacks(autoSendRunnable)
         handler.removeCallbacks(autoSendWatchdog)
         handler.removeCallbacks(queueRetryRunnable)
+
         autoSendGeneration++
         autoSendInProgress = false
         autoSendRetries = 0
@@ -323,6 +333,7 @@ class QuickKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(4), dp(4), dp(4))
+
             background = GradientDrawable().apply {
                 cornerRadius = dp(17).toFloat()
                 setColor(surfaceColor)
@@ -349,6 +360,7 @@ class QuickKeyboardService : InputMethodService() {
 
     private fun renderKeys() {
         if (!::keyboardRoot.isInitialized || stopped) return
+
         loadSettings()
         val rows = keyboardRows ?: return
         rows.removeAllViews()
@@ -399,10 +411,14 @@ class QuickKeyboardService : InputMethodService() {
             showToast(if (turboMode) "⚡ Turbo ON" else "Turbo OFF: configured delay")
         }
 
-        addToolbarButton(row, "😊", false, 0.8f) { typeText("😊") }
+        addToolbarButton(row, "😊", false, 0.8f) {
+            typeText("😊")
+        }
+
         addToolbarButton(row, "⚙", false, 0.8f) {
             showToast("FLASH settings app mein kholen")
         }
+
         addToolbarButton(row, "🌐", false, 0.8f) {
             showToast("Language settings abhi configure karni hain")
         }
@@ -423,10 +439,18 @@ class QuickKeyboardService : InputMethodService() {
         weight: Float,
         action: () -> Unit
     ) {
-        val size = if (label.length > 2) scaledTextSize(12f) else scaledTextSize(18f)
+        val size =
+            if (label.length > 2) scaledTextSize(12f)
+            else scaledTextSize(18f)
 
         row.addView(
-            makeButton(label, size, highlighted = active, functionKey = true, action = action),
+            makeButton(
+                label,
+                size,
+                highlighted = active,
+                functionKey = true,
+                action = action
+            ),
             LinearLayout.LayoutParams(0, dp(keyHeight()), weight).apply {
                 setMargins(dp(2), dp(2), dp(2), dp(2))
             }
@@ -448,8 +472,11 @@ class QuickKeyboardService : InputMethodService() {
                     prefs.edit().putBoolean("uppercaseMode", uppercaseMode).apply()
                     renderKeys()
                 }
+
                 "⌫" -> deleteCharacter()
-                else -> typeKeyboardKey(if (uppercaseMode) key.uppercase() else key)
+                else -> typeKeyboardKey(
+                    if (uppercaseMode) key.uppercase() else key
+                )
             }
         }
 
@@ -463,6 +490,7 @@ class QuickKeyboardService : InputMethodService() {
                     numbersMode = true
                     renderKeys()
                 }
+
                 "," -> typeText(",")
                 "SPACE" -> typeText(" ")
                 "." -> typeText(".")
@@ -495,7 +523,10 @@ class QuickKeyboardService : InputMethodService() {
             }
         }
 
-        content.addView(left, LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f))
+        content.addView(
+            left,
+            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
+        )
 
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -509,12 +540,18 @@ class QuickKeyboardService : InputMethodService() {
             listOf(",", "0", ".")
         ).forEach { keys ->
             addKeyRow(grid, keys) { key ->
-                if (key.length == 1 && key[0].isDigit()) typeKeyboardKey(key)
-                else typeText(key)
+                if (key.length == 1 && key[0].isDigit()) {
+                    typeKeyboardKey(key)
+                } else {
+                    typeText(key)
+                }
             }
         }
 
-        content.addView(grid, LinearLayout.LayoutParams(0, dp(totalHeight), 3f))
+        content.addView(
+            grid,
+            LinearLayout.LayoutParams(0, dp(totalHeight), 3f)
+        )
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -527,24 +564,37 @@ class QuickKeyboardService : InputMethodService() {
             },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+            ).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
         )
 
         actions.addView(
-            makeButton("➤\nSend", scaledTextSize(16f), highlighted = true, functionKey = true) {
+            makeButton(
+                "➤\nSend",
+                scaledTextSize(16f),
+                highlighted = true,
+                functionKey = true
+            ) {
                 handleEnter()
             },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 3f
-            ).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+            ).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
         )
 
-        content.addView(actions, LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f))
+        content.addView(
+            actions,
+            LinearLayout.LayoutParams(0, dp(totalHeight), 0.85f)
+        )
 
         rows.addView(
             content,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(totalHeight)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(totalHeight)
             )
         )
     }
@@ -565,7 +615,9 @@ class QuickKeyboardService : InputMethodService() {
             ),
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+            ).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
         )
     }
 
@@ -586,7 +638,9 @@ class QuickKeyboardService : InputMethodService() {
                 "SPACE" -> "English"
                 else -> if (key.length == 1 && key[0].isLetter()) {
                     if (uppercaseMode) key.uppercase() else key
-                } else key
+                } else {
+                    key
+                }
             }
 
             val size = when (key) {
@@ -600,7 +654,8 @@ class QuickKeyboardService : InputMethodService() {
 
             row.addView(
                 makeButton(
-                    display, size,
+                    display,
+                    size,
                     highlighted = key == "SEND",
                     functionKey = isFunction
                 ) {
@@ -613,15 +668,20 @@ class QuickKeyboardService : InputMethodService() {
                     }
                 },
                 LinearLayout.LayoutParams(
-                    0, dp(keyHeight()), weights.getOrElse(index) { 1f }
-                ).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+                    0,
+                    dp(keyHeight()),
+                    weights.getOrElse(index) { 1f }
+                ).apply {
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
+                }
             )
         }
 
         parent.addView(
             row,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(keyHeight() + 4)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(keyHeight() + 4)
             )
         )
     }
@@ -659,6 +719,7 @@ class QuickKeyboardService : InputMethodService() {
 
             background = GradientDrawable().apply {
                 cornerRadius = dp(9).toFloat()
+
                 setColor(
                     when {
                         highlighted -> sendBlue
@@ -668,7 +729,10 @@ class QuickKeyboardService : InputMethodService() {
                         else -> keyColor
                     }
                 )
-                if (!highlighted && !functionKey) setStroke(dp(1), borderColor)
+
+                if (!highlighted && !functionKey) {
+                    setStroke(dp(1), borderColor)
+                }
             }
 
             if (label == "⌫") {
@@ -679,26 +743,37 @@ class QuickKeyboardService : InputMethodService() {
                                 deletePressed = true
                                 handler.removeCallbacks(deleteRepeatRunnable)
                                 deleteCharacter()
-                                handler.postDelayed(deleteRepeatRunnable, deleteInitialDelay)
+                                handler.postDelayed(
+                                    deleteRepeatRunnable,
+                                    deleteInitialDelay
+                                )
                                 view.isPressed = true
                             }
                             true
                         }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+
+                        MotionEvent.ACTION_UP,
+                        MotionEvent.ACTION_CANCEL -> {
                             deletePressed = false
                             handler.removeCallbacks(deleteRepeatRunnable)
                             view.isPressed = false
                             true
                         }
+
                         MotionEvent.ACTION_MOVE -> {
-                            val inside = event.x >= 0 && event.x < view.width &&
-                                event.y >= 0 && event.y < view.height
+                            val inside =
+                                event.x >= 0 &&
+                                event.x < view.width &&
+                                event.y >= 0 &&
+                                event.y < view.height
+
                             if (!inside && deletePressed) {
                                 deletePressed = false
                                 handler.removeCallbacks(deleteRepeatRunnable)
                             }
                             true
                         }
+
                         else -> true
                     }
                 }
@@ -727,6 +802,7 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         repeat(duplicateFireCount) { index ->
+            // Har Fire ka text alag; baqi Fire mein spaces alag rakhte hain.
             duplicateQueue.addLast(" ".repeat(index) + value)
         }
 
@@ -739,7 +815,9 @@ class QuickKeyboardService : InputMethodService() {
             duplicateSendInProgress ||
             autoSendInProgress ||
             duplicateQueue.isEmpty()
-        ) return
+        ) {
+            return
+        }
 
         if (autoDrop && pendingMessages.isNotEmpty()) {
             processAutoSendQueue()
@@ -761,8 +839,6 @@ class QuickKeyboardService : InputMethodService() {
             duplicateSendInProgress = false
             duplicateQueue.clear()
             showToast("FLASH: Text commit fail")
-            processDeferredText()
-            processAutoSendQueue()
             return
         }
 
@@ -790,14 +866,20 @@ class QuickKeyboardService : InputMethodService() {
                     } else {
                         duplicateSendInProgress = false
                         processDeferredText()
-                        processAutoSendQueue()
+
+                        if (pendingMessages.isNotEmpty()) {
+                            handler.postDelayed(
+                                queueRetryRunnable,
+                                autoSendInterSendDelayMs
+                            )
+                        }
                     }
                 } else {
                     duplicateSendInProgress = false
                     duplicateQueue.clear()
-                    showToast("Duplicate Fire fail: Yalla Send position check karo")
-                    processDeferredText()
-                    processAutoSendQueue()
+                    showToast(
+                        "Duplicate Fire fail: Yalla Send position check karo"
+                    )
                 }
             }
         }
@@ -810,6 +892,7 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         val service = YallaAccessibilityService.instance
+
         if (service == null) {
             showToast("FLASH: Accessibility Service ON karo")
             onComplete(false)
@@ -820,6 +903,7 @@ class QuickKeyboardService : InputMethodService() {
             val accepted = service.tapSavedSendPosition { success ->
                 onComplete(success)
             }
+
             if (accepted) return
         }
 
@@ -898,7 +982,9 @@ class QuickKeyboardService : InputMethodService() {
             autoSendInProgress ||
             duplicateSendInProgress ||
             pendingMessages.isEmpty()
-        ) return
+        ) {
+            return
+        }
 
         if (currentInputConnection == null) return
 
@@ -918,19 +1004,24 @@ class QuickKeyboardService : InputMethodService() {
 
         handler.removeCallbacks(autoSendRunnable)
         handler.removeCallbacks(autoSendWatchdog)
-
         handler.postDelayed(autoSendRunnable, configuredWait)
     }
 
     private fun deleteCharacter() {
         if (stopped) return
+
         val connection = currentInputConnection ?: return
 
         try {
             val deleted = connection.deleteSurroundingText(1, 0)
+
             if (!deleted) {
-                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                connection.sendKeyEvent(
+                    KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+                )
+                connection.sendKeyEvent(
+                    KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)
+                )
             }
 
             if (autoDropCount > 0) {
@@ -942,21 +1033,29 @@ class QuickKeyboardService : InputMethodService() {
 
     private fun handleEnter() {
         if (stopped) return
+
         loadSettings()
+
         if (enterSend) sendManualAction() else sendEnterKey()
     }
 
     private fun sendEnterKey() {
         val connection = currentInputConnection ?: return
+
         try {
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            connection.sendKeyEvent(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            )
+            connection.sendKeyEvent(
+                KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
+            )
         } catch (_: Exception) {
         }
     }
 
     private fun sendManualAction() {
         val service = YallaAccessibilityService.instance
+
         if (service == null) {
             showToast("FLASH: Accessibility Service ON karo")
             return
@@ -969,7 +1068,9 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         if (!sent) {
-            showToast("Send nahi hua: Yalla screen aur saved position check karo")
+            showToast(
+                "Send nahi hua: Yalla screen aur saved position check karo"
+            )
         }
     }
 
@@ -980,6 +1081,7 @@ class QuickKeyboardService : InputMethodService() {
         }
 
         val service = YallaAccessibilityService.instance
+
         if (service == null) {
             showToast("FLASH: Accessibility Service ON karo")
             onComplete(false)
@@ -990,6 +1092,7 @@ class QuickKeyboardService : InputMethodService() {
             val accepted = service.tapSavedSendPosition { success ->
                 onComplete(success)
             }
+
             if (accepted) return
         }
 
@@ -999,7 +1102,8 @@ class QuickKeyboardService : InputMethodService() {
     private fun keyHeight(): Int =
         (42f * keyboardSize / 100f).toInt().coerceIn(28, 70)
 
-    private fun totalKeyRowsHeight(): Int = (keyHeight() + 4) * 4
+    private fun totalKeyRowsHeight(): Int =
+        (keyHeight() + 4) * 4
 
     private fun scaledTextSize(baseSize: Float): Float =
         (baseSize * keyboardSize / 100f).coerceIn(9f, 30f)
