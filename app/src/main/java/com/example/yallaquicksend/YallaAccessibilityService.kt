@@ -17,6 +17,8 @@ class YallaAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: YallaAccessibilityService? = null
             private set
+
+        private const val SEND_TAP_DURATION_MS = 15L
     }
 
     private val prefs by lazy {
@@ -31,11 +33,11 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Yahan extra events process karne ki zaroorat nahi.
+        // Unnecessary accessibility event processing nahi hoti.
     }
 
     override fun onInterrupt() {
-        // Active gesture ka callback state ko reset karega.
+        // Gesture callback state ko reset karega.
     }
 
     override fun onDestroy() {
@@ -54,13 +56,6 @@ class YallaAccessibilityService : AccessibilityService() {
             prefs.getInt("sendPositionY", -1) >= 0
     }
 
-    /**
-     * Saved Send position par tap karta hai.
-     * onComplete gesture complete/cancel hone par call hota hai.
-     *
-     * true ka matlab gesture accept hua hai,
-     * zaroori nahi ke tap pehle hi complete ho gaya ho.
-     */
     fun tapSavedSendPosition(
         onComplete: ((Boolean) -> Unit)? = null
     ): Boolean {
@@ -94,7 +89,7 @@ class YallaAccessibilityService : AccessibilityService() {
                 GestureDescription.StrokeDescription(
                     path,
                     0L,
-                    50L
+                    SEND_TAP_DURATION_MS
                 )
             )
             .build()
@@ -164,16 +159,19 @@ class YallaAccessibilityService : AccessibilityService() {
 
         val matchesSend =
             text == "send" ||
-            description == "send" ||
-            viewId.contains("send")
+                description == "send" ||
+                viewId.contains("send")
 
         if (
             matchesSend &&
             node.isVisibleToUser &&
             node.isEnabled
         ) {
-            if (node.isClickable &&
-                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (
+                node.isClickable &&
+                node.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK
+                )
             ) {
                 return true
             }
@@ -222,17 +220,22 @@ class YallaAccessibilityService : AccessibilityService() {
             val editable = findFocusedEditable(root)
                 ?: return false
 
-            val arguments = Bundle().apply {
-                putCharSequence(
-                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    value
-                )
-            }
+            try {
+                val arguments = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo
+                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        value
+                    )
+                }
 
-            editable.performAction(
-                AccessibilityNodeInfo.ACTION_SET_TEXT,
-                arguments
-            )
+                editable.performAction(
+                    AccessibilityNodeInfo.ACTION_SET_TEXT,
+                    arguments
+                )
+            } finally {
+                editable.recycle()
+            }
         } catch (_: Exception) {
             false
         } finally {
@@ -247,60 +250,67 @@ class YallaAccessibilityService : AccessibilityService() {
             val editable = findFocusedEditable(root)
                 ?: return false
 
-            val text = editable.text?.toString().orEmpty()
-            if (text.isEmpty()) return false
+            try {
+                val text = editable.text?.toString().orEmpty()
+                if (text.isEmpty()) return false
 
-            val selectionStart = editable.textSelectionStart
-                .coerceIn(0, text.length)
+                val selectionStart =
+                    editable.textSelectionStart.coerceIn(0, text.length)
 
-            val selectionEnd = editable.textSelectionEnd
-                .coerceIn(0, text.length)
+                val selectionEnd =
+                    editable.textSelectionEnd.coerceIn(0, text.length)
 
-            val start: Int
-            val end: Int
+                val start: Int
+                val end: Int
 
-            if (selectionStart != selectionEnd) {
-                start = minOf(selectionStart, selectionEnd)
-                end = maxOf(selectionStart, selectionEnd)
-            } else {
-                if (selectionStart <= 0) return false
-                start = selectionStart - 1
-                end = selectionStart
-            }
+                if (selectionStart != selectionEnd) {
+                    start = minOf(selectionStart, selectionEnd)
+                    end = maxOf(selectionStart, selectionEnd)
+                } else {
+                    if (selectionStart <= 0) return false
+                    start = selectionStart - 1
+                    end = selectionStart
+                }
 
-            val updated = text.removeRange(start, end)
+                val updated = text.removeRange(start, end)
 
-            val arguments = Bundle().apply {
-                putCharSequence(
-                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    updated
+                val arguments = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo
+                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        updated
+                    )
+                }
+
+                val changed = editable.performAction(
+                    AccessibilityNodeInfo.ACTION_SET_TEXT,
+                    arguments
                 )
+
+                if (changed) {
+                    val cursor = start.coerceAtMost(updated.length)
+
+                    editable.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_SELECTION,
+                        Bundle().apply {
+                            putInt(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SELECTION_START_INT,
+                                cursor
+                            )
+                            putInt(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SELECTION_END_INT,
+                                cursor
+                            )
+                        }
+                    )
+                }
+
+                changed
+            } finally {
+                editable.recycle()
             }
-
-            val changed = editable.performAction(
-                AccessibilityNodeInfo.ACTION_SET_TEXT,
-                arguments
-            )
-
-            if (changed) {
-                val cursor = start.coerceAtMost(updated.length)
-
-                editable.performAction(
-                    AccessibilityNodeInfo.ACTION_SET_SELECTION,
-                    Bundle().apply {
-                        putInt(
-                            AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,
-                            cursor
-                        )
-                        putInt(
-                            AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
-                            cursor
-                        )
-                    }
-                )
-            }
-
-            changed
         } catch (_: Exception) {
             false
         } finally {
@@ -316,7 +326,7 @@ class YallaAccessibilityService : AccessibilityService() {
             node.isFocused &&
             node.isVisibleToUser
         ) {
-            return node
+            return AccessibilityNodeInfo.obtain(node)
         }
 
         for (i in 0 until node.childCount) {
@@ -324,6 +334,8 @@ class YallaAccessibilityService : AccessibilityService() {
 
             val result = try {
                 findFocusedEditable(child)
+            } catch (_: Exception) {
+                null
             } finally {
                 child.recycle()
             }
