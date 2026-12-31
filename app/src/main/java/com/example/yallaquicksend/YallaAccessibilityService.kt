@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,8 +20,10 @@ class YallaAccessibilityService : AccessibilityService() {
         var instance: YallaAccessibilityService? = null
             private set
 
-        private const val SEND_TAP_DURATION_MS = 15L
+        private const val SEND_TAP_DURATION_MS = 40L
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val prefs by lazy {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -33,11 +37,11 @@ class YallaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Unnecessary accessibility event processing nahi hoti.
+        // No unnecessary event processing.
     }
 
     override fun onInterrupt() {
-        // Gesture callback state ko reset karega.
+        // Active gesture callback handles its own state.
     }
 
     override fun onDestroy() {
@@ -59,13 +63,8 @@ class YallaAccessibilityService : AccessibilityService() {
     fun tapSavedSendPosition(
         onComplete: ((Boolean) -> Unit)? = null
     ): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-            return false
-        }
-
-        if (!hasSavedSendPosition()) {
-            return false
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (!hasSavedSendPosition()) return false
 
         if (!gestureInProgress.compareAndSet(false, true)) {
             return false
@@ -103,17 +102,21 @@ class YallaAccessibilityService : AccessibilityService() {
                         gestureDescription: GestureDescription
                     ) {
                         gestureInProgress.set(false)
-                        onComplete?.invoke(true)
+                        mainHandler.post {
+                            onComplete?.invoke(true)
+                        }
                     }
 
                     override fun onCancelled(
                         gestureDescription: GestureDescription
                     ) {
                         gestureInProgress.set(false)
-                        onComplete?.invoke(false)
+                        mainHandler.post {
+                            onComplete?.invoke(false)
+                        }
                     }
                 },
-                null
+                mainHandler
             )
 
             if (!accepted) {
@@ -159,8 +162,8 @@ class YallaAccessibilityService : AccessibilityService() {
 
         val matchesSend =
             text == "send" ||
-                description == "send" ||
-                viewId.contains("send")
+            description == "send" ||
+            viewId.contains("send")
 
         if (
             matchesSend &&
@@ -223,8 +226,7 @@ class YallaAccessibilityService : AccessibilityService() {
             try {
                 val arguments = Bundle().apply {
                     putCharSequence(
-                        AccessibilityNodeInfo
-                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                         value
                     )
                 }
@@ -276,8 +278,7 @@ class YallaAccessibilityService : AccessibilityService() {
 
                 val arguments = Bundle().apply {
                     putCharSequence(
-                        AccessibilityNodeInfo
-                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                         updated
                     )
                 }
@@ -294,13 +295,11 @@ class YallaAccessibilityService : AccessibilityService() {
                         AccessibilityNodeInfo.ACTION_SET_SELECTION,
                         Bundle().apply {
                             putInt(
-                                AccessibilityNodeInfo
-                                    .ACTION_ARGUMENT_SELECTION_START_INT,
+                                AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,
                                 cursor
                             )
                             putInt(
-                                AccessibilityNodeInfo
-                                    .ACTION_ARGUMENT_SELECTION_END_INT,
+                                AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
                                 cursor
                             )
                         }
@@ -340,9 +339,7 @@ class YallaAccessibilityService : AccessibilityService() {
                 child.recycle()
             }
 
-            if (result != null) {
-                return result
-            }
+            if (result != null) return result
         }
 
         return null
